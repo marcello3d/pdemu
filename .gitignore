@@ -1,0 +1,11 @@
+target/
+private-words.txt
+.wrangler/
+.DS_Store
+site/emulator.wasm
+site/coconut/
+bench/*.pdx/
+bench/Source/pdex.*
+bench/emulated.txt
+bench/games-before.txt
+__pycache__/

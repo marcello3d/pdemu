@@ -1,0 +1,13 @@
+{
+  // The emulator's own Worker: the files in target/public and nothing else. deploy.sh puts it up, after the check for private things.
+  "name": "pdemu",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Routes go ahead of the homepage, which owns this address as a whole.
+  "routes": [
+    { "pattern": "marcello.cellosoft.com/scratch/pdemu", "zone_name": "cellosoft.com" },
+    { "pattern": "marcello.cellosoft.com/scratch/pdemu/*", "zone_name": "cellosoft.com" }
+  ],
+  "assets": { "directory": "target/public", "base_path": "/scratch/pdemu" }
+}

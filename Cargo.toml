@@ -1,0 +1,22 @@
+[package]
+name = "pd-emulator"
+version = "0.1.0"
+license = "Zlib"
+edition = "2021"
+description = "Runs programs for the Playdate in a browser: their machine code becomes WebAssembly that also counts how long it would take there"
+
+# By itself: it knows nothing about the game.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# Tells of every function that is entered, to find out where two emulators part.
+trace = []
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

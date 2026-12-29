@@ -1,0 +1,6 @@
+name=Speed Test
+author=pdemu
+description=Measures how long single things take on a Playdate
+bundleID=pdemu.speedtest
+version=1.0
+buildNumber=1
