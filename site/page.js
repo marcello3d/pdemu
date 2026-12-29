@@ -49,7 +49,12 @@ function menu(text) {
     else { e = document.createElement('button'); e.textContent = title.toLowerCase(); e.onclick = () => { say(0); e.blur(); }; } return e; }));
 }
 // ---- Sound
-function sound() { audio ??= new AudioContext({ sampleRate: 44100 }); audio.resume(); }
+// An iPhone with its ringer off keeps web pages silent, unless they say that they play something, as a video does. With the sound off here, other music may go on.
+function session() { if (navigator.audioSession) navigator.audioSession.type = $('loud').checked ? 'playback' : 'ambient'; }
+function sound() { session(); audio ??= new AudioContext({ sampleRate: 44100 }); audio.resume(); }
+$('loud').addEventListener('change', () => { if (audio) sound(); });
+// After a call or a locked screen the sound only comes back with a touch.
+addEventListener('pointerup', () => { if (audio && audio.state !== 'running') audio.resume(); });
 function hear(s) {
   if (!audio || !$('loud').checked || !s.length || audio.state !== 'running') return; const n = s.length / 2, b = audio.createBuffer(2, n, 44100), l = b.getChannelData(0), r = b.getChannelData(1); for (let i = 0; i < n; i++) { l[i] = s[2 * i] / 32768; r[i] = s[2 * i + 1] / 32768; }
   const q = audio.createBufferSource(); q.buffer = b; q.connect(audio.destination); if (soundAt < audio.currentTime + .01 || soundAt > audio.currentTime + 1) soundAt = audio.currentTime + .12; q.start(soundAt); soundAt += n / 44100;
