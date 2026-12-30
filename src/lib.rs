@@ -1,5 +1,5 @@
 //! Emulates a Playdate in a browser: page.js gives it a program, and it gives back pictures, sound and how long each picture took.
-mod decode; mod draw; mod layout; mod names; mod run; mod translate;
+mod decode; mod draw; mod inflate; mod layout; mod names; mod picture; mod run; mod sound; mod sprite; mod text; mod translate;
 use run::run;
 static mut BOX: Vec<u8> = Vec::new();
 /// Room for something from outside; the next call takes it.
@@ -23,7 +23,7 @@ fn words(b: &[u8]) -> Vec<u32> { b.chunks_exact(4).map(|c| u32::from_le_bytes(c.
 #[no_mangle] extern "C" fn micros() -> f64 { run().micros() }
 #[no_mangle] extern "C" fn cycles() -> f64 { run().cycles() }
 #[no_mangle] extern "C" fn spent() -> *const f64 { run().spent.as_ptr() }
-#[no_mangle] extern "C" fn frame() -> u32 { layout::FRAME }
+#[no_mangle] extern "C" fn frame() -> u32 { run().shown() }
 #[no_mangle] extern "C" fn buttons(held: u32) { let r = run(); r.down |= held & !r.held; r.up |= r.held & !held; r.held = held; }
 #[no_mangle] extern "C" fn crank(angle: f32, docked: bool) { let r = run(); r.crank = angle; r.docked = docked }
 /// Hands over the sound made since the last time: pairs of numbers, left and right.

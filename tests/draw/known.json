@@ -1,0 +1,13 @@
+{
+  "dots": {
+    "9": [7, "one edge of a bitmap stretched by 0.7 and 1.3"],
+    "10": [3, "a bitmap turned by 30 degrees and stretched"],
+    "11": [357, "lines: the Simulator fills them like polygons, here they are a dot or square moved along"],
+    "12": [344, "triangles: the Simulator leaves out the last row and column"],
+    "13": [3, "rectangles one or two dots high, turning colors around: the Simulator draws some dots twice"],
+    "25": [32, "filled ellipses, where the edge goes exactly through the middle of a dot"],
+    "26": [542, "thin rings: the Simulator adds some dots at the slanted parts"],
+    "27": [145, "where arcs and wedges are cut off"]
+  },
+  "says": []
+}

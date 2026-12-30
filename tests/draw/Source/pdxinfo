@@ -1,0 +1,6 @@
+name=Draw Test
+author=pdemu
+description=Draws one thing after another and writes down what came out
+bundleID=pdemu.drawtest
+version=1.0
+buildNumber=1

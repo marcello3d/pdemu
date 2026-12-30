@@ -74,6 +74,10 @@ addEventListener('dragover', e => { e.preventDefault(); $('device').classList.ad
 addEventListener('drop', e => { e.preventDefault(); $('device').classList.remove('over'); const l = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean); take(gather([...e.dataTransfer.files], l)); });
 $('real').onchange = e => worker.postMessage({ kind: 'real', on: e.target.checked }); $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'go on' : 'pause'; worker.postMessage({ kind: 'pause', on: paused }); };
 document.addEventListener('visibilitychange', () => { if (running && !paused) worker.postMessage({ kind: 'pause', on: document.hidden }); });
-const COCO = ['pdex.bin', 'pdxinfo', 'world.bin'], get = n => fetch('coconut/' + n);
-get('pdxinfo').then(r => { if (r.ok) $('coco').hidden = $('coco2').hidden = false; }).catch(() => {});
-$('coco').onclick = $('coco2').onclick = e => { e.currentTarget.blur(); $('coco2').hidden = true; take(Promise.all(COCO.map(async n => [n, new Uint8Array(await (await get(n)).arrayBuffer())])).then(l => sort(Object.fromEntries(l)))); };
+// Games that lie beside this page. Each has a button above and, before anything runs, one on the screen.
+const HERE = { coconut: ['pdex.bin', 'pdxinfo', 'world.bin'], train: ['pdex.bin', 'pdxinfo'] };
+for (const [dir, names] of Object.entries(HERE)) {
+  const get = n => fetch(`${dir}/${n}`), both = document.querySelectorAll(`[data-game=${dir}]`);
+  get('pdxinfo').then(r => { if (r.ok) both.forEach(b => { b.hidden = false; }); }).catch(() => {});
+  both.forEach(b => { b.onclick = () => { b.blur(); $('free').hidden = true; take(Promise.all(names.map(async n => { const r = await get(n); if (!r.ok) throw new Error('The game could not be loaded.'); return [n, new Uint8Array(await r.arrayBuffer())]; })).then(l => sort(Object.fromEntries(l)))); }; });
+}

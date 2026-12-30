@@ -178,7 +178,7 @@ impl W {
                 if o.a > 1 { self.get(o.n).c(o.imm).b(&[0x6a]).set(o.n); } self.set(o.d);
             }
             K::St => { self.address(o, p); self.writes(1, o.s & 3 != 2); self.get(T0).reg(o.d, p).load(match o.s & 3 { 0 => 0x3a, 1 => 0x3b, _ => 0x36 }, 0); if o.a > 1 { self.get(o.n).c(o.imm).b(&[0x6a]).set(o.n); } }
-            K::Stx => { self.address(&Op { a: 0, ..*o }, p); self.writes(1, false); self.get(T0).get(o.d).load(0x36, 0).c(0).set(o.m); }
+            K::Stx => { self.address(&Op { a: 0, ..*o }, p); self.writes(1, o.s != 2); self.get(T0).get(o.d).load([0x3a, 0x3b, 0x36][o.s as usize], 0).c(0).set(o.m); }
             K::Ldd => { self.address(o, p); self.reads(8); if o.a > 1 { self.get(o.n).c(o.imm).b(&[0x6a]).set(o.n); } self.get(T0).load(0x28, 0).set(o.d).get(T0).load(0x28, 4).set(o.m); }
             K::Std => { self.address(o, p); self.writes(2, false); self.get(T0).get(o.d).load(0x36, 0).get(T0).get(o.m).load(0x36, 4); if o.a > 1 { self.get(o.n).c(o.imm).b(&[0x6a]).set(o.n); } }
             K::Ldm | K::Stm => {
@@ -204,11 +204,15 @@ impl W {
                 half(self, o.n, o.s & 2 != 0); half(self, o.m, o.s & 1 != 0); self.b(&[0x6c]); if o.a != 15 { self.get(r(o.a)).b(&[0x6a]); } self.set(o.d);
             }
             K::Smulw => { self.get(o.n).b(&[0xac]).get(o.m); if o.s & 1 != 0 { self.c(16).b(&[0x75]); } else { self.b(&[0xc1]); } self.b(&[0xac, 0x7e]).cl(16).b(&[0x87, 0xa7]); if o.a != 15 { self.get(r(o.a)).b(&[0x6a]); } self.set(o.d); }
+            K::Sad => { // how far the four bytes are apart, added up
+                if o.a != 15 { self.get(r(o.a)); } else { self.c(0); }
+                for i in 0..4 { for q in [o.n, o.m] { self.get(q).c(8 * i).b(&[0x76]).c(255).b(&[0x71]); } self.b(&[0x6b]).set(T0); self.get(T0).get(T0).c(31).b(&[0x75, 0x73]).get(T0).c(31).b(&[0x75, 0x6b, 0x6a]); } self.set(o.d);
+            }
             K::Smmul => {
                 self.get(o.n).b(&[0xac]).get(o.m).b(&[0xac, 0x7e]); if o.a != 15 { self.get(r(o.a)).b(&[0xad]).cl(32).b(&[0x86, 0x7c]); } if o.s & 1 == 1 { self.cl(0x8000_0000).b(&[0x7c]); }
                 self.cl(32).b(&[0x87, 0xa7]).set(o.d);
             }
-            K::Ext => { self.get(o.m); if o.imm != 0 { self.c(o.imm).b(&[0x78]); } self.extend(o.a); if o.n != 15 { self.get(o.n).b(&[0x6a]); } self.set(o.d); }
+            K::Ext => { self.get(o.m); if o.imm != 0 { self.c(o.imm).b(&[0x78]); } if o.a == 6 { self.c(0xff_00ff).b(&[0x71]); } else { self.extend(o.a); } if o.n != 15 { self.get(o.n).b(&[0x6a]); } self.set(o.d); }
             K::Clz => { self.get(o.m).b(&[0x67]).set(o.d); }
             K::Rbit | K::Rev | K::Rev16 | K::Revsh => {
                 self.get(o.m).set(T2); let swap = |w: &mut W, by: u32, k: u32| { w.get(T2).c(by).b(&[0x76]).c(k).b(&[0x71]).get(T2).c(k).b(&[0x71]).c(by).b(&[0x74, 0x72]).set(T2); };
@@ -420,7 +424,7 @@ fn nexts(b: &Block) -> Vec<u32> {
 #[derive(Clone, Copy, PartialEq)] enum Around { Loop(usize), Behind(usize), Other }
 struct F<'a> {
     w: W, b: Vec<Block>, at: HashMap<u32, usize>, kids: Vec<Vec<usize>>, merge: Vec<bool>, head: Vec<bool>, around: Vec<Around>, live_in: Vec<u64>, dirty_in: Vec<u64>, facts: Vec<Vec<(u64, u64)>>, line_known: Vec<bool>, enters: Vec<Pipe>,
-    index: &'a HashMap<u32, u32>, guesses: &'a mut u32, costs: &'a mut Vec<u8>, base: u32, flat: bool,
+    index: &'a HashMap<u32, u32>, odd: &'a HashMap<u32, u64>, tells: bool, guesses: &'a mut u32, costs: &'a mut Vec<u8>, base: u32, flat: bool,
 }
 /// Is the last instruction the one that leaves the block?
 fn ends(b: &Block) -> bool { !b.ins.is_empty() && !matches!(b.end, End::Fall(_) | End::Trap) }
@@ -429,8 +433,11 @@ impl F<'_> {
     // What the flags are asked by the end of a block, and which registers it needs.
     fn end_uses(&mut self, b: &Block) {
         let l = b.ins.last(); if b.maybe != 14 { self.w.cond(b.maybe) }
-        match &b.end { End::If(..) => { let c = l.unwrap().o.a; self.w.cond(c) } End::Zero(..) => { let n = l.unwrap().o.n; self.w.get(n); } End::Table(_) => { let m = l.unwrap().o.m; self.w.get(m); } End::Return | End::Away => self.leave_op(b), _ => {} }
+        match &b.end { End::If(..) => { let c = l.unwrap().o.a; self.w.cond(c) } End::Zero(..) => { let n = l.unwrap().o.n; self.w.get(n); } End::Table(_) => { let m = l.unwrap().o.m; self.w.get(m); } End::Return | End::Away => { self.leave_op(b); if self.tells { self.w.get(NZ).get(CF).get(VF); } } _ => {} }
     }
+    /// What a call may change: more than usual if it goes to a piece of code that several functions share, see `odd`.
+    fn lost(&self, i: &Ins) -> u64 { LOST | if i.o.k == K::Bl { self.odd.get(&i.o.imm).copied().unwrap_or(0) & REGS } else { 0 } }
+    fn tell_flags(&mut self) { if self.tells { for (k, v) in [NZ, CF, VF].into_iter().enumerate() { self.w.c(COSTS_END).get(v).load(0x36, 48 + 4 * k as u32); } } }
     /// What an instruction that leaves the function does besides; where it goes is left in T3 if it is not back.
     fn leave_op(&mut self, b: &Block) {
         let i = *b.ins.last().unwrap(); let o = i.o; let w = &mut self.w;
@@ -458,7 +465,7 @@ impl F<'_> {
             for i in &b.ins[..b.ins.len() - ends(b) as usize] {
                 self.w.uses = 0; self.w.defs = 0; let was = (self.w.cmp, self.w.fcmp);
                 if i.when != 14 { self.w.cond(i.when) }
-                if is_call(i.o.k) { if i.o.k == K::Blx { self.w.reg(i.o.m, i.p); } self.w.cmp = Cmp::No; self.w.fcmp = false; if i.when == 14 { self.w.defs = LOST | 0x3f_0000 } }
+                if is_call(i.o.k) { if i.o.k == K::Blx { self.w.reg(i.o.m, i.p); } self.w.cmp = Cmp::No; self.w.fcmp = false; if i.when == 14 { self.w.defs = self.lost(i) | 0x3f_0000 } }
                 else if i.o.k != K::Bad { self.w.op(&i.o, i.p, i.when != 14, !0); }
                 let u = self.w.uses; let mut d = self.w.defs; if i.when != 14 { d = 0; if (self.w.cmp, self.w.fcmp) != was { self.w.cmp = Cmp::No; self.w.fcmp = false } }
                 f.push((u, d));
@@ -493,7 +500,8 @@ impl F<'_> {
         self.store(dirty);
         if i.o.k == K::Bl { self.w.cost(1); match self.index.get(&i.o.imm) { Some(&f) => { self.w.cy().b(&[0x10]).u(f).set_cy(); } None => { self.w.c(i.o.imm); self.indirect(); self.w.set_cy(); } } }
         else { self.w.cost(3); self.w.reg(i.o.m, i.p); self.indirect(); self.w.set_cy(); }
-        self.fetch_from(live & LOST);
+        self.fetch_from(live & self.lost(i));
+        if i.o.k == K::Bl && self.odd.get(&i.o.imm).is_some_and(|o| o >> NZ & 1 == 1) { for (k, v) in [NZ, CF, VF].into_iter().enumerate() { self.w.c(COSTS_END).load(0x28, 48 + 4 * k as u32).set(v); } }
     }
     fn begin_cost(&self, k: usize, mut p: Pipe) -> i32 { self.run_cost(k, 0, &mut p).0 }
     /// What it costs from instruction `from` on, up to and with the next call or the end. And where that is.
@@ -552,8 +560,8 @@ impl F<'_> {
                     } else { self.w.get(T3).b(&[0x0e]).u(all.len() as u32 - 1); for t in &all { let d = self.label(k, self.at[t]); self.w.u(d); } }
                 }
             }
-            End::Return => { self.leave_op(&b); self.store(dirty); self.w.cy().b(&[0x0f]); }
-            End::Away => { self.leave_op(&b); self.store(dirty); self.w.get(T3); self.indirect(); self.w.b(&[0x0f]); }
+            End::Return => { self.leave_op(&b); self.store(dirty); self.tell_flags(); self.w.cy().b(&[0x0f]); }
+            End::Away => { self.leave_op(&b); self.store(dirty); self.tell_flags(); self.w.get(T3); self.indirect(); self.w.b(&[0x0f]); }
             End::Tail(t) => { self.store(dirty); match self.index.get(t) { Some(&f) => { self.w.cy().b(&[0x10]).u(f); } None => { self.w.c(*t); self.indirect(); } } self.w.b(&[0x0f]); }
             End::Trap => { self.w.b(&[0x00]); }
         }
@@ -577,7 +585,7 @@ impl F<'_> {
         if self.head[k] { self.around.pop(); self.w.b(&[0x0b]); }
     }
 }
-fn function(entry: u32, body: Body, index: &HashMap<u32, u32>, guesses: &mut u32, costs: &mut Vec<u8>, base: u32) -> Vec<u8> {
+fn function(entry: u32, body: Body, index: &HashMap<u32, u32>, odd: &HashMap<u32, u64>, guesses: &mut u32, costs: &mut Vec<u8>, base: u32) -> Vec<u8> {
     // Number the blocks so that each comes after those that lead to it, apart from loops.
     let all = body.blocks; let mut order = vec![]; let mut seen = HashSet::from([entry]); let mut path = vec![(entry, nexts(&all[&entry]), 0)];
     while let Some((at, l, k)) = path.last_mut() { if *k < l.len() { let t = l[*k]; *k += 1; if seen.insert(t) { path.push((t, nexts(&all[&t]), 0)) } } else { order.push(*at); path.pop(); } }
@@ -593,7 +601,7 @@ fn function(entry: u32, body: Body, index: &HashMap<u32, u32>, guesses: &mut u32
     let mut deep = vec![0; n]; for k in 1..n { deep[k] = deep[up[k]] + 1; if deep[k] > 300 { flat = true } }
     // A block that only follows another on the same line does not have to look for that line again.
     let line_known = (0..n).map(|k| k > 0 && !from[k].is_empty() && from[k].iter().all(|&q| b[q].ins.last().is_some_and(|i| (i.p + i.o.len - 1) >> 5 == b[k].at >> 5 && !is_call(i.o.k)))).collect();
-    let mut f = F { w: W::new(), b, at, kids, merge, head, around: vec![], live_in: vec![], dirty_in: vec![], facts: vec![], line_known, enters: vec![CLEAN; n], index, guesses, costs, base, flat };
+    let mut f = F { w: W::new(), b, at, kids, merge, head, around: vec![], live_in: vec![], dirty_in: vec![], facts: vec![], line_known, enters: vec![CLEAN; n], index, odd, tells: odd.get(&entry).is_some_and(|o| o >> NZ & 1 == 1), guesses, costs, base, flat };
     // How the instructions before a block leave things, if there is only one way to come there.
     for k in 1..n { if let [q] = from[k][..] { if q < k {
         let mut p = f.enters[q]; let (mut at, len) = (0, f.b[q].ins.len()); loop { at = f.run_cost(q, at, &mut p).1; if at >= len { break } p = CLEAN }
@@ -612,11 +620,45 @@ fn function(entry: u32, body: Body, index: &HashMap<u32, u32>, guesses: &mut u32
 }
 
 // ---- The whole module.
-pub struct Made { pub wasm: Vec<u8>, pub costs: Vec<u8>, pub functions: usize, pub code: usize, pub list: Vec<u32> }
+pub struct Made { pub wasm: Vec<u8>, pub costs: Vec<u8>, pub functions: usize, pub code: usize, pub list: Vec<u32>, pub odd: HashMap<u32, u64> }
+/// Compilers that want small programs move what several functions have in common into a piece of its own, and call it. Such a piece does not keep to the
+/// rules: it may change r4 to r11, s16 to s31 and the stack pointer, and leave flags behind. This finds for each function what it changes against the rules;
+/// the bit of `NZ` says that somebody asks for its flags. Naming too much is no mistake, it only means to look again at what did not change.
+fn odd(bodies: &BTreeMap<u32, Body>, old: &HashMap<u32, u64>) -> HashMap<u32, u64> {
+    const KEPT: u64 = 0xffff_0000_0000_1ff0; const SP: u64 = 1 << 13; const TOLD: u64 = 1 << NZ;
+    let mut odd = old.clone(); let mut asked: HashSet<u32> = HashSet::new(); let mut leads: Vec<(u32, u32, u64, bool)> = vec![];
+    for (&e, b) in bodies {
+        let (mut writes, mut pushed, mut popped, mut down, mut up) = (0, 0, 0, false, false);
+        for i in b.blocks.values().flat_map(|b| &b.ins) {
+            let o = &i.o; writes |= o.writes & KEPT; let stack = o.n == 13 && o.writes & SP != 0;
+            match o.k {
+                K::St | K::Std | K::Stm | K::Vstm if stack => { pushed |= o.reads; down = true } K::Ld | K::Ldd | K::Ldm | K::Vldm if o.n == 13 => { popped |= o.writes; up |= stack }
+                K::Dpi if stack && o.a == 13 => down = true, K::Dpi if stack && o.a == 8 => up = true, _ if o.writes & SP != 0 => { down = true; up = true } _ => {}
+            }
+        }
+        let clean = pushed & popped & KEPT; odd.insert(e, writes & !clean | if down != up { SP } else { 0 });
+        for b in b.blocks.values() {
+            if let End::Tail(t) = b.end { leads.push((e, t, !clean, true)) }
+            for (q, i) in b.ins.iter().enumerate() { if i.o.k == K::Bl {
+                leads.push((e, i.o.imm, !clean, false));
+                for j in &b.ins[q + 1..] { if j.when != 14 || j.o.k == K::Bc && j.o.a != 14 || j.o.reads & TOLD != 0 { asked.insert(i.o.imm); break } if j.o.writes & TOLD != 0 || j.o.s == 2 || j.o.s == 1 && matches!(j.o.k, K::Dpi | K::Dpr | K::Shr | K::Mul) || is_call(j.o.k) { break } }
+            } }
+        }
+    }
+    for a in asked { if let Some(o) = odd.get_mut(&a) { *o |= TOLD } }
+    loop {
+        let mut again = false;
+        for &(e, t, not, tail) in &leads {
+            let o = odd.get(&t).copied().unwrap_or(0) & !TOLD & not; let v = odd.get_mut(&e).unwrap(); if o & !*v != 0 { *v |= o; again = true }
+            if tail && *v & TOLD != 0 { if let Some(w) = odd.get_mut(&t) { if *w & TOLD == 0 { *w |= TOLD; again = true } } }
+        }
+        if !again { return odd }
+    }
+}
 /// `main`: the first module, with the whole program from `seeds` on (`sure` ones, and what only may be functions). Later ones hold what was missing.
-pub fn translate(prog: &Program, seeds: &[u32], maybe: &[u32], old: &HashSet<u32>, guesses: &mut u32, costs_used: usize, api: u32, main: bool) -> Made {
+pub fn translate(prog: &Program, seeds: &[u32], maybe: &[u32], old: &HashMap<u32, u64>, guesses: &mut u32, costs_used: usize, api: u32, main: bool) -> Made {
     let mut known: BTreeSet<u32> = seeds.iter().copied().collect(); let mut never: HashSet<u32> = HashSet::new(); let mut bodies: BTreeMap<u32, Body> = BTreeMap::new();
-    let strangers: BTreeSet<u32> = old.iter().copied().collect();
+    let strangers: BTreeSet<u32> = old.keys().copied().collect();
     let strange = |e: u32, known: &BTreeSet<u32>| !known.contains(&e) && !strangers.contains(&e);
     // Something that looks like the beginning of a function, or that makes sense from beginning to end, is one. The more is known, the more makes sense.
     let begins = |m: u32| prog.half(m).is_some_and(|h| h >> 8 == 0xb5 || h == 0xe92d && prog.half(m + 2).is_some_and(|l| l & 0xa000 == 0 && l & 0x4000 != 0));
@@ -631,8 +673,8 @@ pub fn translate(prog: &Program, seeds: &[u32], maybe: &[u32], old: &HashSet<u32
         let more: Vec<u32> = maybe.iter().copied().filter(|&m| strange(m, &known) && (begins(m) || !prog.explore(m, &known, &never).bad)).collect(); if more.is_empty() { break } known.extend(more);
     }
     let list: Vec<u32> = bodies.keys().copied().collect(); let first = READS + 1; let index: HashMap<u32, u32> = list.iter().enumerate().map(|(i, a)| (*a, first + i as u32)).collect();
-    let mut costs = vec![0u8; costs_used]; let functions = bodies.len(); let mut code: Vec<Vec<u8>> = vec![reads()];
-    for (e, b) in bodies { code.push(function(e, b, &index, guesses, &mut costs, prog.base)) }
+    let odd = odd(&bodies, old); let mut costs = vec![0u8; costs_used]; let functions = bodies.len(); let mut code: Vec<Vec<u8>> = vec![reads()];
+    for (e, b) in bodies { code.push(function(e, b, &index, &odd, guesses, &mut costs, prog.base)) }
     let enter = first + list.len() as u32; let mut entries: Vec<(u32, u32)> = list.iter().map(|a| ((a - prog.base) / 2, index[a])).collect();
     if main { code.push(enter_()); for k in 0..TABLES * 128 { entries.push(((api - prog.base) / 2 + k, enter + 1 + k)); code.push(system(k)) } }
     let mut o = b"\0asm\x01\0\0\0".to_vec();
@@ -653,7 +695,7 @@ pub fn translate(prog: &Program, seeds: &[u32], maybe: &[u32], old: &HashSet<u32
     entries.sort(); let mut v = vec![]; let mut segments: Vec<(u32, Vec<u32>)> = vec![]; for (at, f) in entries { match segments.last_mut() { Some((s, l)) if *s + l.len() as u32 == at => l.push(f), _ => segments.push((at, vec![f])) } }
     leb(&mut v, segments.len() as u64); for (at, l) in segments { v.extend([0, 0x41]); sleb(&mut v, at as i64); v.push(0x0b); leb(&mut v, l.len() as u64); for f in l { leb(&mut v, f as u64) } } section(9, v);
     let mut v = vec![]; leb(&mut v, code.len() as u64); let mut size = 0; for c in code { size += c.len(); leb(&mut v, c.len() as u64); v.extend(c) } section(10, v);
-    Made { wasm: o, costs: costs.split_off(costs_used), functions, code: size, list }
+    Made { wasm: o, costs: costs.split_off(costs_used), functions, code: size, list, odd }
 }
 /// Reads several words: (address, bytes, cycles) gives the cycles. Looks once at every line it touches.
 fn reads() -> Vec<u8> {
@@ -670,12 +712,14 @@ fn reads() -> Vec<u8> {
 fn enter_() -> Vec<u8> {
     let mut o = vec![2, 16, 0x7f, 32, 0x7d]; let mut w = W::new(); let l = |g: u32| 5 + g;
     for g in 0..GLOBALS { w.global(false, g).b(&[0x21]).u(l(g)); }
-    for r in 0..4 { w.b(&[0x20]).u(r + 1).global(true, r); } w.c(0).b(&[0x20, 0]).c(AT).b(&[0x6b]).c(1).b(&[0x76, 0x11, 0, 0, 0x21]).u(5 + 14);
+    for r in 0..4 { w.b(&[0x20]).u(r + 1).global(true, r); } for i in 0..8 { w.c(COSTS_END).load(0x2a, 96 + 4 * i).global(true, 16 + i); }
+    w.b(&[0x20, 0]).c(AT).b(&[0x6b]).c(1).b(&[0x76, 0x25, 0, 0xd1, 0x04, 0x40, 0x20, 0]).c(0).b(&[0x10]).u(ABSENT).b(&[0x1a, 0x0b]); // nobody saw it before
+    w.c(0).b(&[0x20, 0]).c(AT).b(&[0x6b]).c(1).b(&[0x76, 0x11, 0, 0, 0x21]).u(5 + 14);
     w.c(COSTS_END).global(false, 0).load(0x36, 0); for g in 0..GLOBALS { if g != 14 { w.b(&[0x20]).u(l(g)).global(true, g); } } w.b(&[0x20]).u(5 + 14).b(&[0x0b]); o.extend(w.o); o
 }
 /// One of the functions of the system: `host` does it, and its results lie behind `COSTS_END`.
 fn system(k: u32) -> Vec<u8> {
-    let mut w = W::new(); w.c(COSTS_END).global(false, 16).load(0x38, 16).c(k); for r in [0, 1, 2, 3, 13] { w.global(false, r); } w.cy().b(&[0x10]).u(HOST).set_cy();
-    w.c(COSTS_END).load(0x28, 0).global(true, 0).c(COSTS_END).load(0x28, 4).global(true, 1).c(COSTS_END).load(0x2a, 8).global(true, 16); for r in [2, 3, 12] { w.c(0xdead_beef).global(true, r); } w.cy().b(&[0x0b]);
+    let mut w = W::new(); for i in 0..5 { w.c(COSTS_END).global(false, 16 + i).load(0x38, 16 + 4 * i); } w.c(k); for r in [0, 1, 2, 3, 13] { w.global(false, r); } w.cy().b(&[0x10]).u(HOST).set_cy();
+    w.c(COSTS_END).load(0x28, 0).global(true, 0).c(COSTS_END).load(0x28, 4).global(true, 1).c(COSTS_END).load(0x2a, 8).global(true, 16); for i in 0..3 { w.c(COSTS_END).load(0x2a, 80 + 4 * i).global(true, 17 + i); } for r in [2, 3, 12] { w.c(0xdead_beef).global(true, r); } w.cy().b(&[0x0b]);
     let mut o = vec![0]; o.extend(w.o); o
 }

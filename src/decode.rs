@@ -3,7 +3,7 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum K {
     Bad, Dpi, Dpr, Shr, Movw, Movt, Adr, Ld, St, Ldd, Std, Ldm, Stm, Bc, Bl, Bx, Blx, Cbz, Tb, It, Nop, Mul, Mla, Mls, Umull, Smull, Umlal, Smlal, Udiv, Sdiv,
-    Smul16, Smmul, Smulw, Ext, Clz, Rbit, Rev, Rev16, Revsh, Bfi, Bfx, Sbfx, Sat, Par, Sel, Pkh, Stx, Vld, Vst, Vldm, Vstm, Vrs, Vsr, Vrrs, Vsrr, Vmrs, Vmsr, Vimm,
+    Smul16, Sad, Smmul, Smulw, Ext, Clz, Rbit, Rev, Rev16, Revsh, Bfi, Bfx, Sbfx, Sat, Par, Sel, Pkh, Stx, Vld, Vst, Vldm, Vstm, Vrs, Vsr, Vrrs, Vsrr, Vmrs, Vmsr, Vimm,
     Vmla, Vmls, Vnmla, Vnmls, Vmul, Vnmul, Vadd, Vsub, Vdiv, Vfma, Vfms, Vfnma, Vfnms, Vmov, Vabs, Vneg, Vsqrt, Vcmp, Vcmp0, Vrint, Vfrom, Vto, Vfix, Vselect, Vmax, Vmin, Vmovd,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -190,7 +190,9 @@ pub fn decode(a: u32, b: u32, p: u32) -> Op {
         let (pp, u) = (a >> 8 & 1, a >> 7 & 1); let imm = (b & 255) * 4;
         // Reading and writing for a number that two share. Nobody comes in between here, so it always works.
         if a & 0xfff0 == 0xe850 { return o.ldst(true, 2, t, n, 0, imm, 0) }
-        if a & 0xfff0 == 0xe840 { let mut o = o; o.k = K::Stx; o.class = Class::Mem; o.lat = 2; o.n = n; o.d = t; o.m = d; o.imm = imm; o.reads = rb(n) | rb(t); o.writes = rb(d); return o }
+        if a & 0xfff0 == 0xe8d0 && matches!(b & 0xfff, 0xf4f | 0xf5f) { return o.ldst(true, b >> 4 & 1, t, n, 0, 0, 0) }
+        if a & 0xfff0 == 0xe8c0 && matches!(b & 0xff0, 0xf40 | 0xf50) { let mut o = o; o.k = K::Stx; o.class = Class::Mem; o.lat = 2; o.n = n; o.d = t; o.m = m; o.s = b >> 4 & 1; o.reads = rb(n) | rb(t); o.writes = rb(m); return o }
+        if a & 0xfff0 == 0xe840 { let mut o = o; o.k = K::Stx; o.class = Class::Mem; o.lat = 2; o.n = n; o.d = t; o.m = d; o.s = 2; o.imm = imm; o.reads = rb(n) | rb(t); o.writes = rb(d); return o }
         if pp == 0 && w == 0 { return bad }
         let mut o = o; o.k = if l { K::Ldd } else { K::Std }; o.class = Class::Mem; o.lat = 2; o.n = n; o.d = t; o.m = d; o.imm = if u == 1 { imm } else { imm.wrapping_neg() }; o.a = if pp == 0 { 3 } else if w == 1 { 2 } else { 0 };
         if t == 15 || d == 15 { return bad }
@@ -249,7 +251,7 @@ pub fn decode(a: u32, b: u32, p: u32) -> Op {
         if b & 0xf000 != 0xf000 { return bad }
         let mut o = o; o.d = d; o.n = n; o.m = m; o.writes = rb(d); o.reads = rb(n) | rb(m); let k = a >> 4 & 15;
         if b & 0x80 == 0 && a & 0x80 == 0 { o.k = K::Shr; o.a = k >> 1; o.s = (k & 1) * 2; if k & 1 == 1 { o.writes |= FLAGS } return o }
-        if a & 0x80 == 0 { o.a = match k { 0 => 5, 1 => 1, 4 => 4, 5 => 0, _ => return bad }; o.k = K::Ext; o.imm = (b >> 4 & 3) * 8; if n == 15 { o.reads = rb(m) } return o }
+        if a & 0x80 == 0 { o.a = match k { 0 => 5, 1 => 1, 4 => 4, 5 => 0, 3 if n == 15 => 6, _ => return bad }; o.k = K::Ext; o.imm = (b >> 4 & 3) * 8; if n == 15 { o.reads = rb(m) } return o }
         let x = b >> 4 & 15;
         if x & 8 == 0 { o.k = K::Par; o.a = k & 7; o.imm = x; return if !matches!(o.a, 0 | 1 | 4 | 5) || x & 3 == 3 || k > 7 + 8 { bad } else { o } }
         o.k = match (k, x) { (9, 8) => K::Rev, (9, 9) => K::Rev16, (9, 10) => K::Rbit, (9, 11) => K::Revsh, (10, 8) => K::Sel, (11, 8) => K::Clz, _ => return bad };
@@ -257,7 +259,7 @@ pub fn decode(a: u32, b: u32, p: u32) -> Op {
     }
     if a & 0xff80 == 0xfb00 {
         let (k, x) = (a >> 4 & 7, b >> 4 & 15); let mut o = o; o.class = Class::Mult; o.lat = 2; o.d = d; o.n = n; o.m = m; o.a = t as u32; o.s = x; o.writes = rb(d); o.reads = rb(n) | rb(m); if t != 15 { o.reads |= rb(t) }
-        o.k = match k { 0 => { o.s = 0; if x == 1 { K::Mls } else if x != 0 { return bad } else if t == 15 { K::Mul } else { K::Mla } } 1 => K::Smul16, 3 => K::Smulw, 5 => K::Smmul, _ => return bad };
+        o.k = match k { 0 => { o.s = 0; if x == 1 { K::Mls } else if x != 0 { return bad } else if t == 15 { K::Mul } else { K::Mla } } 1 => K::Smul16, 3 => K::Smulw, 5 => K::Smmul, 7 if x == 0 => K::Sad, _ => return bad };
         return o;
     }
     if a & 0xff80 == 0xfb80 {

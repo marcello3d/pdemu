@@ -9,3 +9,9 @@ bench/Source/pdex.*
 bench/emulated.txt
 bench/games-before.txt
 __pycache__/
+tests/draw/DrawTest.pdx/
+tests/draw/Source/pdex.*
+tests/draw/Source/images/
+tests/draw/Source/fonts/
+tests/draw/Source/sounds/
+tests/draw/sounds.json
