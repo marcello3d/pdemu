@@ -33,11 +33,11 @@ struct Player { clip: Option<Shared>, at: f64, rate: f64, loud: (f32, f32), on: 
 pub struct Sounds { players: BTreeMap<u32, Player>, clips: BTreeMap<u32, Shared>, pub calls: Vec<(u32, u32, u32)> }
 impl Sounds {
     pub fn active(&self) -> bool { self.players.values().any(|p| p.on) }
-    /// Adds the next samples of everything that plays, and says how many cycles that takes. That is a guess, not measured.
+    /// Adds the next samples of everything that plays, and says how many cycles that takes. On a real one it was 70 to 90 a sample, once 270.
     pub fn mix(&mut self, mix: &mut [i32]) -> u64 {
         let mut cost = 0;
         for (&who, p) in self.players.iter_mut().filter(|(_, p)| p.on) {
-            let Some(clip) = p.clip.clone() else { p.on = false; continue }; let mut c = clip.borrow_mut(); let len = c.len as f64; let end = if p.span.1 > p.span.0 { p.span.1.min(len) } else { len }; let start = p.span.0.min(end); cost += mix.len() as u64 / 2 * if c.kind > 3 { 25 } else { 10 }; let step = c.rate / 44100.;
+            let Some(clip) = p.clip.clone() else { p.on = false; continue }; let mut c = clip.borrow_mut(); let len = c.len as f64; let end = if p.span.1 > p.span.0 { p.span.1.min(len) } else { len }; let start = p.span.0.min(end); cost += mix.len() as u64 / 2 * 80; let step = c.rate / 44100.;
             for o in mix.chunks_exact_mut(2) {
                 if p.rate >= 0. && p.at >= end || p.rate < 0. && p.at < start {
                     let last = p.turns == 1 || end - start < 1.;

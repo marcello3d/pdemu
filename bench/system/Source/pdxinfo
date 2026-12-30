@@ -1,0 +1,6 @@
+name=System Speed Test
+author=pdemu
+description=Measures how long the system takes to draw on a Playdate
+bundleID=net.pdemu.systemspeed
+version=1.0
+buildNumber=1

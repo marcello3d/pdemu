@@ -80,10 +80,10 @@ impl Run {
     /// When a font goes, so do the bitmaps of its letters.
     pub fn forget_glyphs(&mut self, from: u32, n: u32) { let old: Vec<_> = self.glyphs.range(from..from + n).map(|(k, v)| (*k, *v)).collect(); for (k, v) in old { self.glyphs.remove(&k); self.blocks.remove(&v); } }
     fn line_of(&mut self, font: u32, t: &[u32], x: i32, y: i32, clip: Option<Box4>) -> i32 {
-        let s = *self.set(); let mut pen = self.pen(); if let Some(c) = clip { pen.clip = meet(pen.clip, (c.0 + s.off.0, c.1 + s.off.1, c.2 + s.off.0, c.3 + s.off.1)) } let gap = s.tracking + half(peek(font + 4) + 2) as i32; let mut at = x + s.off.0; let y = y + s.off.1; let mut last = None;
+        let s = *self.set(); let mut pen = self.pen(); if let Some(c) = clip { pen.clip = meet(pen.clip, (c.0 + s.off.0, c.1 + s.off.1, c.2 + s.off.0, c.3 + s.off.1)) } let gap = s.tracking + half(peek(font + 4) + 2) as i32; let mut at = x + s.off.0; let y = y + s.off.1; let mut last = None; let seen = y < pen.clip.3 && y + height(font) > pen.clip.1; self.cost(if seen { 3500 } else { 350 });
         for &c in t {
             let Some(g) = letter(font, c) else { last = None; continue }; at += between(last, c, gap); last = Some((g, c)); let v = |i: u32| half(g.cell() + 2 * i); let (w, h, row) = (v(0) as i32, v(1) as i32, v(2)); let data = g.cell() + 16; let b = Bits { w, h, row, data, mask: if v(7) & 3 != 0 { data + row * h as u32 } else { 0 } };
-            let (p, q) = (at + v(3) as i32, y + v(5) as i32); pen.bitmap(b, p, q, boxed(p, q, w, h), 0, s.mode); self.drawn(w, h); self.cost(60); at += g.advance;
+            let (p, q) = (at + v(3) as i32, y + v(5) as i32); pen.bitmap(b, p, q, boxed(p, q, w, h), 0, s.mode); if seen { self.cost(1100 + h as u64 * (80 + 124 * ((p + w + 31 >> 5) - (p >> 5)) as u64)) } at += g.advance;
         }
         width(font, t, s.tracking)
     }
@@ -92,8 +92,8 @@ impl Run {
         let s = *self.set(); let font = self.font(s.font); let [x, y, w, h] = r;
         for (i, l) in lines(font, t, w, how, s.tracking).iter().enumerate() { let q = y + i as i32 * (height(font) + s.leading); if q >= y + h { break } let room = w - width(font, l, s.tracking); self.line_of(font, l, x + match align { 1 => room / 2, 2 => room, _ => 0 }, q, Some(boxed(x, y, w, h))); }
     }
-    pub fn text_width(&mut self, font: u32, t: &[u32], tracking: i32) -> i32 { self.cost(t.len() as u64 * 60); let f = self.font(font); t.split(|c| *c == 10).map(|l| width(f, l, tracking)).max().unwrap_or(0) }
-    pub fn text_height(&mut self, font: u32, t: &[u32], most: i32, how: u32, tracking: i32, leading: i32) -> i32 { self.cost(t.len() as u64 * 120); let f = self.font(font); let n = lines(f, t, most, how, tracking).len() as i32; n * height(f) + (n - 1) * leading }
+    pub fn text_width(&mut self, font: u32, t: &[u32], tracking: i32) -> i32 { self.cost(700 + t.len() as u64 * 720); let f = self.font(font); t.split(|c| *c == 10).map(|l| width(f, l, tracking)).max().unwrap_or(0) }
+    pub fn text_height(&mut self, font: u32, t: &[u32], most: i32, how: u32, tracking: i32, leading: i32) -> i32 { self.cost(4500 + t.len() as u64 * 750); let f = self.font(font); let n = lines(f, t, most, how, tracking).len() as i32; n * height(f) + (n - 1) * leading }
 }
 pub fn kerning(g: u32, c: u32, next: u32) -> i32 { if g == 0 { 0 } else { Glyph::of(g).kerning(c, next) } }
 pub fn advance(g: u32) -> i32 { Glyph::of(g).advance }

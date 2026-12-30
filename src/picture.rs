@@ -25,6 +25,9 @@ impl Cell<'_> {
         } }
     }
 }
+fn words(l: i32, r: i32) -> u64 { ((r + 31 >> 5) - (l >> 5)) as u64 }
+/// Finding a file on the Playdate's disk and opening it: 10 ms, whatever is in it. What each byte adds is a guess.
+const OPENING: u64 = 1_600_000;
 impl Run {
     pub fn set(&mut self) -> &mut Set { if self.sets.is_empty() { self.sets.push(Set::default()) } self.sets.last_mut().unwrap() }
     /// Before every picture: back to the screen, nothing cut off. The rest stays as it was.
@@ -33,10 +36,18 @@ impl Run {
         let s = *self.set(); let to = if s.to == 0 { SCREEN } else { Bits::of(s.to).unwrap_or(Bits::NONE) }; let all = (0, 0, to.w, to.h);
         Pen { to, clip: s.clip.map_or(all, |c| meet(c, all)), stencil: Bits::of(s.stencil).map(|b| (b, s.tile)) }
     }
-    /// Drawing takes time: so much for each row and each word of 32 dots. An estimate, not yet measured on a Playdate.
-    pub fn drawn(&mut self, w: i32, h: i32) { let (w, h) = (w.clamp(0, 400) as u64, h.clamp(0, 240) as u64); self.cost(h * (24 + 8 * (w + 31 >> 5))) }
+    // ---- Drawing takes time: so many cycles for each row, and for each word of 32 dots in it. All of this fits what a real Playdate took, see bench/system.
+    /// One color or pattern in a rectangle.
+    pub fn flat(&mut self, b: Box4) { self.cost(if b.0 >= b.2 || b.1 >= b.3 { 200 } else { 300 + (b.3 - b.1) as u64 * (62 + 9 * words(b.0, b.2) + 40 * ((b.0 & 31 != 0) as u64 + (b.2 & 31 != 0 && b.2 != 400) as u64)) }) }
+    /// The part `a` of a bitmap whose left side is at `x`.
+    fn copied(&mut self, b: Bits, a: Box4, x: i32, flip: u32, mode: u32, stencil: bool) -> u64 {
+        if a.0 >= a.2 || a.1 >= a.3 { return 330 } let n = words(a.0, a.2);
+        let row = if b.mask != 0 { 60 + 75 * n } else if x & 31 != 0 || flip & 1 != 0 || mode != 0 || stencil { 100 + 45 * n } else { return 600 + (a.3 - a.1) as u64 * (22 + 20 * n) }; 2200 + (a.3 - a.1) as u64 * if stencil { row * 3 / 2 } else { row }
+    }
+    /// Dot by dot, turned around.
+    fn turned(&mut self, b: Bits, w: i32, h: i32) { let far = b.size() * (1 + (b.mask != 0) as u32) > 4096; self.cost(4000 + w.clamp(0, 400) as u64 * h.clamp(0, 240) as u64 * if far { 95 } else { 72 }) }
     pub fn bitmap(&mut self, w: i32, h: i32, row: u32, mask: bool) -> u32 {
-        if w <= 0 || h <= 0 || w > 0x4000 || h > 0x4000 { return 0 } let n = row * h as u32; let p = self.take(HEAD + n * (1 + mask as u32)); if p == 0 { return 0 }
+        if w <= 0 || h <= 0 || w > 0x4000 || h > 0x4000 { return 0 } let n = row * h as u32; let p = self.take(HEAD + n * (1 + mask as u32)); if p == 0 { return 0 } self.cost(5000 + n as u64 * 13 / 2);
         Bits { w, h, row, data: p + HEAD, mask: if mask { p + HEAD + n } else { 0 } }.put(p); poke(p + 24, 0); bytes(p + HEAD, n * (1 + mask as u32)).fill(0); p
     }
     pub fn new_bitmap(&mut self, w: i32, h: i32, k: u32) -> u32 {
@@ -45,10 +56,10 @@ impl Run {
     pub fn clear(&mut self, p: u32, k: u32) {
         let Some(b) = Bits::of(p) else { return }; bytes(b.data, b.size()).fill(if k == 1 || k == 3 { 255 } else { 0 }); if b.mask != 0 { bytes(b.mask, b.size()).fill(if k == 2 { 0 } else { 255 }) }
         if k > 3 { for y in 0..b.h as u32 { let v = bytes(k + (y & 7), 1)[0]; bytes(b.data + y * b.row, b.row).fill(v) } } // the holes of a pattern do not count here
-        self.drawn(b.w, b.h)
+        self.cost(b.size() as u64 * 8)
     }
-    pub fn copy_bitmap(&mut self, b: Bits) -> u32 { let p = self.bitmap(b.w, b.h, b.row, b.mask != 0); if let Some(q) = Bits::of(p) { copy(b.data, q.data, b.size()); if b.mask != 0 { copy(b.mask, q.mask, b.size()) } } p }
-    pub fn free_bitmap(&mut self, p: u32) { if self.blocks.contains_key(&p) && Bits::of(p).is_some() { let m = peek(p + 24); poke(p + 20, 0); self.blocks.remove(&m); self.blocks.remove(&p); } }
+    pub fn copy_bitmap(&mut self, b: Bits) -> u32 { let p = self.bitmap(b.w, b.h, b.row, b.mask != 0); if let Some(q) = Bits::of(p) { copy(b.data, q.data, b.size()); if b.mask != 0 { copy(b.mask, q.mask, b.size()) } self.cost(b.size() as u64 * if b.mask != 0 { 23 } else { 9 }) } p }
+    pub fn free_bitmap(&mut self, p: u32) { if self.blocks.contains_key(&p) && Bits::of(p).is_some() { self.cost(1200); let m = peek(p + 24); poke(p + 20, 0); self.blocks.remove(&m); self.blocks.remove(&p); } }
     pub fn set_mask(&mut self, p: u32, m: u32) -> u32 {
         let (Some(b), Some(m)) = (Bits::of(p), Bits::of(m)) else { return 0 }; if (b.w, b.h) != (m.w, m.h) { return 0 }
         let mask = if b.mask != 0 { b.mask } else { let q = self.take(b.size()); if q == 0 { return 0 } poke(p + 12, q); poke(p + 24, q); q }; bytes(mask, b.size()).fill(0);
@@ -61,7 +72,7 @@ impl Run {
     // ---- Files
     /// A file of the program, however its name was written: with or without an ending. Unpacked and without its head, which says what kind it is.
     pub fn asset(&mut self, name: &str, end: &str, kind: &[u8]) -> Result<(Vec<u8>, u32), String> {
-        let (b, flags) = self.found(name, end, kind)?; self.cost(b.len() as u64 * 20); Ok((b, flags))
+        let (b, flags) = self.found(name, end, kind)?; self.cost(OPENING + b.len() as u64 * 60); Ok((b, flags))
     }
     fn found(&mut self, name: &str, end: &str, kind: &[u8]) -> Result<(Vec<u8>, u32), String> {
         let name = name.trim_start_matches('/'); let bare = match name.rfind('.') { Some(i) if !name[i..].contains('/') => &name[..i], _ => name };
@@ -70,7 +81,7 @@ impl Run {
         let (b, flags) = unpack(&b, kind).ok_or(format!("file {bare} is damaged"))?; Ok((b, flags))
     }
     /// A sound, and what kind it is. It is read `whole`, or bit by bit while it plays.
-    pub fn sound_asset(&mut self, name: u32, whole: bool) -> Option<(Vec<u8>, u32)> { let n = text(name); if n.ends_with(".wav") { return None } let q = self.found(&n, ".pda", b"Playdate AUD").ok()?; if whole { self.cost(q.0.len() as u64 * 20) } Some(q) }
+    pub fn sound_asset(&mut self, name: u32, whole: bool) -> Option<(Vec<u8>, u32)> { let n = text(name); if n.ends_with(".wav") { return None } let q = self.found(&n, ".pda", b"Playdate AUD").ok()?; self.cost(OPENING + if whole { q.0.len() as u64 * 60 } else { 0 }); Some(q) }
     pub fn load_bitmap(&mut self, name: &str) -> Result<u32, String> {
         let (b, _) = self.asset(name, ".pdi", b"Playdate IMG")?; let c = cell(&b).ok_or(format!("file {name} is damaged"))?;
         let p = self.bitmap(c.w, c.h, (c.w as u32 + 7) / 8, c.masked()); if let Some(q) = Bits::of(p) { c.write(q); Ok(p) } else { Err("out of memory".into()) }
@@ -109,25 +120,30 @@ impl Run {
 
     // ---- Drawing
     pub fn draw_bitmap(&mut self, b: Bits, x: i32, y: i32, area: Option<Box4>, flip: u32) {
-        let s = *self.set(); let (x, y) = (x + s.off.0, y + s.off.1); let area = area.map_or(boxed(x, y, b.w, b.h), |a| (a.0 + s.off.0, a.1 + s.off.1, a.2 + s.off.0, a.3 + s.off.1));
-        let pen = self.pen(); pen.bitmap(b, x, y, area, flip, s.mode); let a = meet(area, pen.clip); self.drawn(a.2 - a.0, a.3 - a.1)
+        let s = *self.set(); let tiled = area.is_some(); let (x, y) = (x + s.off.0, y + s.off.1); let area = area.map_or(boxed(x, y, b.w, b.h), |a| (a.0 + s.off.0, a.1 + s.off.1, a.2 + s.off.0, a.3 + s.off.1));
+        let pen = self.pen(); pen.bitmap(b, x, y, area, flip, s.mode); let a = meet(area, pen.clip); let hard = pen.stencil.is_some();
+        // Tiles are drawn one by one.
+        let n = if !tiled || b.w <= 0 || b.h <= 0 || a.0 >= a.2 || a.1 >= a.3 { self.copied(b, a, x, flip, s.mode, hard) } else {
+            let row = |l: i32, r: i32, x: i32, w: i32| { let k = (l - x).div_euclid(w); (k, (r - x + w - 1).div_euclid(w)) }; let ((p0, p1), (q0, q1)) = (row(a.0, a.2, x, b.w), row(a.1, a.3, y, b.h));
+            (p0..p1).map(|p| self.copied(b, (a.0.max(x + p * b.w), 0, a.2.min(x + (p + 1) * b.w), b.h), x + p * b.w, flip, s.mode, hard)).sum::<u64>() * (q1 - q0) as u64
+        }; self.cost(n)
     }
     pub fn draw_scaled(&mut self, b: Bits, x: i32, y: i32, sx: f32, sy: f32) {
         if !(sx != 0. && sy != 0.) { return } let s = *self.set(); let (w, h) = ((b.w as f32 * sx.abs()) as i32, (b.h as f32 * sy.abs()) as i32); let area = boxed(x + s.off.0, y + s.off.1, w, h);
-        let one = |p: f32, s: f32, n: i32| { let u = (p / s.abs()).floor(); if s > 0. { u } else { (n - 1) as f32 - u } }; let pen = self.pen(); let mid = if sx.abs() < 1. { 0.5 } else { 0. }; pen.moved(b, area, s.mode, |p, q| (one(p + mid, sx, b.w), one(q, sy, b.h))); self.drawn(w.min(400) * 4, h)
+        let one = |p: f32, s: f32, n: i32| { let u = (p / s.abs()).floor(); if s > 0. { u } else { (n - 1) as f32 - u } }; let pen = self.pen(); let mid = if sx.abs() < 1. { 0.5 } else { 0. }; pen.moved(b, area, s.mode, |p, q| (one(p + mid, sx, b.w), one(q, sy, b.h))); let seen = meet(area, pen.clip); self.cost(1000 + (seen.2 - seen.0).max(0) as u64 * (seen.3 - seen.1).max(0) as u64 * 35 / 2 + b.w as u64 * b.h as u64 * 17 / 2)
     }
     pub fn draw_rotated(&mut self, b: Bits, x: i32, y: i32, turn: f32, cx: f32, cy: f32, sx: f32, sy: f32) {
         let Some(t) = Turn::new(b, turn, sx, sy) else { return }; let s = *self.set(); let (u, v) = ((0.5 - cx) * b.w as f32 * sx, (0.5 - cy) * b.h as f32 * sy);
         // The Simulator draws it one dot further up and left than the middle would say.
         let (l, m) = (u * t.cos - v * t.sin - 1., u * t.sin + v * t.cos - 1.); let corner = |d: f32, n: i32| d.floor() as i32 - n / 2 - 1; let (p0, q0) = (corner(l, t.w), corner(m, t.h));
-        let area = boxed(x + s.off.0 + p0, y + s.off.1 + q0, t.w + 3, t.h + 3); let pen = self.pen(); pen.moved(b, area, s.mode, |p, q| t.around(p + p0 as f32 - l, q + q0 as f32 - m)); self.drawn(t.w.min(400) * 4, t.h)
+        let area = boxed(x + s.off.0 + p0, y + s.off.1 + q0, t.w + 3, t.h + 3); let pen = self.pen(); pen.moved(b, area, s.mode, |p, q| t.around(p + p0 as f32 - l, q + q0 as f32 - m)); self.turned(b, t.w, t.h)
     }
     pub fn rotated(&mut self, b: Bits, turn: f32, sx: f32, sy: f32) -> u32 {
         let Some(t) = Turn::new(b, turn, sx, sy) else { return 0 }; let straight = t.sin.abs() < 1e-4 || t.cos.abs() < 1e-4; let p = self.bitmap(t.w, t.h, (t.w as u32 + 7) / 8, b.mask != 0 || !straight); let Some(to) = Bits::of(p) else { return 0 };
-        let all = (0, 0, t.w, t.h); Pen { to, clip: all, stencil: None }.moved(b, all, 0, |p, q| t.back(p, q)); self.drawn(t.w.min(400) * 4, t.h); p
+        let all = (0, 0, t.w, t.h); Pen { to, clip: all, stencil: None }.moved(b, all, 0, |p, q| t.back(p, q)); self.turned(b, t.w, t.h); p
     }
     pub fn hits(&mut self, a: Bits, p: (i32, i32), fa: u32, b: Bits, q: (i32, i32), fb: u32, area: Box4) -> bool {
-        let c = meet(meet(boxed(p.0, p.1, a.w, a.h), boxed(q.0, q.1, b.w, b.h)), area); self.drawn(c.2 - c.0, c.3 - c.1);
+        let c = meet(meet(boxed(p.0, p.1, a.w, a.h), boxed(q.0, q.1, b.w, b.h)), area); self.cost(if c.0 >= c.2 { 150 } else { 0 } + (c.3 - c.1).max(0) as u64 * (if c.0 >= c.2 { 0 } else { 100 } + 10 * (c.2 - c.0).max(0) as u64));
         let on = |s: Bits, x: i32, y: i32, f: u32| s.there(if f & 1 != 0 { s.w - 1 - x } else { x }, if f & 2 != 0 { s.h - 1 - y } else { y });
         (c.1..c.3).any(|y| (c.0..c.2).any(|x| on(a, x - p.0, y - p.1, fa) && on(b, x - q.0, y - q.1, fb)))
     }

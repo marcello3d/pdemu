@@ -15,3 +15,8 @@ tests/draw/Source/images/
 tests/draw/Source/fonts/
 tests/draw/Source/sounds/
 tests/draw/sounds.json
+bench/system/Source/pdex.*
+bench/system/Source/images/
+bench/system/Source/fonts/
+bench/system/Source/sounds/
+bench/system/emulated.txt

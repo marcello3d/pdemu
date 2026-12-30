@@ -99,7 +99,7 @@ impl Run {
     pub fn event(&mut self, entry: u32, what: u32) { self.call(AT + (entry & !1), HEAP + 0x30_0000, what, 0, 0); }
     pub fn message(&mut self, s: &str) { if self.serial == 0 { return } let m = HEAP + 0x1f_f000; bytes(m, s.len() as u32).copy_from_slice(s.as_bytes()); bytes(m + s.len() as u32, 1)[0] = 0; self.call(self.serial, m, 0, 0, 0); }
     pub fn choose(&mut self, k: usize, v: i32) { let Some(i) = self.items.get_mut(k) else { return }; i.value = v; let (f, u) = (i.call, i.user); if f != 0 { self.call(f, u, 0, 0, 0); } }
-    fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, k: u32) { let o = self.set().off; let pen = self.pen(); pen.rect(x + o.0, y + o.1, w, h, k) }
+    fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, k: u32) { let o = self.set().off; let pen = self.pen(); pen.rect(x + o.0, y + o.1, w, h, k); self.flat(crate::draw::meet(boxed(x + o.0, y + o.1, w, h), pen.clip)) }
     /// The menu, one thing per line: kind, value, title, and what there is to choose.
     pub fn menu(&self) -> String { self.items.iter().enumerate().filter(|(_, i)| !i.gone).map(|(k, i)| format!("{k}\t{}\t{}\t{}\t{}\n", i.kind, i.value, i.title, i.options.join("\t"))).collect() }
     /// Everything the program has written: how long the name is, how long the file is, both.
@@ -163,7 +163,7 @@ fn lacks(k: u32) { if run().missing.insert(k) { tell(&format!("? {}", crate::nam
 /// The program calls the system: table and place in it, as they stand in the Playdate's pd_api.h.
 #[no_mangle] extern "C" fn host(k: u32, a: u32, b: u32, c: u32, d: u32, sp: u32, cy: i32) -> i32 {
     if cfg!(feature = "trace") && k == !0 { tell(&format!("T {a:x} {b:x} {c:x} {d:x} {sp:x}")); return cy }
-    let r = run(); let (t, e) = (k >> 7, k & 127); let cost = match (t, e) { (1, 31) => 640, (1, 9 | 12 | 14) => 30, (1, 2) => 4000, (1, _) => 380, _ => 400 }; r.total += cy as u64 + cost; r.spent[3] += cost as f64;
+    let r = run(); let (t, e) = (k >> 7, k & 127); let cost = match (t, e) { (1, 31) => 640, (1, 9 | 12 | 14) => 30, (1, 2) => 4000, (1, 0) => 2500, (1, 1) => 7000, (1, _) => 380, (3, 5) => 25, (3, 11 | 12) => 400, (6, 12 | 14 | 15) => 360, (6, 4 | 5) => 2850, (6, 6) => 3500, (3 | 6, _) => 70, _ => 400 }; r.total += cy as u64 + cost; r.spent[3] += cost as f64;
     let mut v = 0u32; let mut f = None; let regs = [a, b, c, d]; let arg = |i: u32| if i < 4 { regs[i as usize] } else { peek(sp + 4 * (i - 4)) }; let floats: [u32; 5] = std::array::from_fn(|i| peek(COSTS_END + 16 + 4 * i as u32)); let float = |i: usize| f32::from_bits(floats[i]);
     match (t, e) {
         (1, 0) => v = r.realloc(a, b),
@@ -193,7 +193,7 @@ fn lacks(k: u32) { if run().missing.insert(k) { tell(&format!("? {}", crate::nam
         (2, 5) => { let (x, y) = (text(a), text(b)); if let Some(q) = r.kept.remove(x.trim_start_matches('/')) { r.kept.insert(y.trim_start_matches('/').into(), q); r.changed = true } else if !r.strict { v = !0 } }
         (3, 41) => v = FRAME, (3, 45) => {} (4, 2) => { let q = f32::from_bits(peek(COSTS_END + 16)); r.rate = if q > 0. { q.min(50.) as f64 } else { 50. } } (4, 0) => v = 400, (4, 1) => v = 240,
         (5, 14) => { r.sources.push((a, b, c != 0)); if r.sources.len() == 1 && !r.sounds.active() { r.sound_starts() } v = r.sources.len() as u32 }
-        (3, 1) => { let pen = r.pen(); if a == 2 && pen.to.mask == 0 { pen.touch((0, 0, pen.to.w, pen.to.h)) /* nothing to see, but the sprites are drawn again */ } else { crate::draw::Pen { clip: (0, 0, pen.to.w, pen.to.h), stencil: None, ..pen }.rect(0, 0, pen.to.w, pen.to.h, a) } }
+        (3, 1) => { let pen = r.pen(); if a == 2 && pen.to.mask == 0 { pen.touch((0, 0, pen.to.w, pen.to.h)) /* nothing to see, but the sprites are drawn again */ } else { crate::draw::Pen { clip: (0, 0, pen.to.w, pen.to.h), stencil: None, ..pen }.rect(0, 0, pen.to.w, pen.to.h, a) } r.cost(pen.to.h.clamp(0, 240) as u64 * (30 + pen.to.w.clamp(0, 400) as u64 / 32 * 6 + if a > 3 { 23 } else { 0 })) }
         (3, 3) => { let s = r.set(); s.stencil = a; s.tile = false } (3, 57) => { let s = r.set(); s.stencil = a; s.tile = b != 0 }
         (3, 4) => v = std::mem::replace(&mut r.set().mode, a), (3, 5) => { let o = (a as i32, b as i32); if r.set().off != o { let screen = r.set().to == 0; if screen { crate::sprite::moving() } let r = run(); r.set().off = o; if screen { crate::sprite::moving() } } } (3, 2) => r.sprites.ground = Some(a), (4, 7) => r.shake = (a as i32, b as i32),
         (5, 13) => v = (r.micros() * 0.0441) as u64 as u32,
@@ -202,11 +202,11 @@ fn lacks(k: u32) { if run().missing.insert(k) { tell(&format!("? {}", crate::nam
         (3, 11) => { let mut s = *r.set(); s.to = a; if a != 0 { s.off = (0, 0); s.clip = None; s.stencil = 0 } r.sets.push(s) } (3, 12) => if r.sets.len() > 1 { r.sets.pop(); },
         (3, 13) => if let Some(q) = Bits::of(a) { r.draw_bitmap(q, b as i32, c as i32, None, d) },
         (3, 14) => if let Some(q) = Bits::of(a) { r.draw_bitmap(q, b as i32, c as i32, Some(boxed(b as i32, c as i32, d as i32, arg(4) as i32)), arg(5)) },
-        (3, 15) => { let (o, pen) = (r.set().off, r.pen()); pen.line(a as i32 + o.0, b as i32 + o.1, c as i32 + o.0, d as i32 + o.1, arg(4) as i32, arg(5)) }
-        (3, 16) => { let (o, pen) = (r.set().off, r.pen()); let p = |i| (arg(i) as i32 + o.0, arg(i + 1) as i32 + o.1); pen.triangle([p(0), p(2), p(4)], arg(6)) }
+        (3, 15) => { let (o, pen) = (r.set().off, r.pen()); pen.line(a as i32 + o.0, b as i32 + o.1, c as i32 + o.0, d as i32 + o.1, arg(4) as i32, arg(5)); let far = |p: u32, q: u32, most: u32| (p as i32).abs_diff(q as i32).min(most) as u64; r.cost(500 + (far(b, d, 239) + 1) * (145 + 22 * arg(4).clamp(1, 50) as u64) + 10 * far(a, c, 400)) }
+        (3, 16) => { let (o, pen) = (r.set().off, r.pen()); let p = |i| (arg(i) as i32 + o.0, arg(i + 1) as i32 + o.1); pen.triangle([p(0), p(2), p(4)], arg(6)); let y = [p(0).1, p(2).1, p(4).1].map(|v| v.clamp(0, 240)); r.cost(800 + 290 * (y.iter().max().unwrap() - y.iter().min().unwrap()) as u64) }
         (3, 17) => { let (x, y, w, h, k) = (a as i32, b as i32, c as i32, d as i32, arg(4)); r.fill(x, y, w, 1, k); if h > 1 { r.fill(x, y + h - 1, w, 1, k) } r.fill(x, y + 1, 1, h - 2, k); if w > 1 { r.fill(x + w - 1, y + 1, 1, h - 2, k) } }
-        (3, 18) => { let (x, y, w, h) = (a as i32, b as i32, c as i32, d as i32); r.fill(x.saturating_add(w.min(0)), y.saturating_add(h.min(0)), w.saturating_abs(), h.saturating_abs(), arg(4)) } (3, 60) => r.fill(a as i32, b as i32, 1, 1, c),
-        (3, 19 | 20) => { let (o, pen) = (r.set().off, r.pen()); let (wide, k) = if e == 19 { (arg(4) as i32, arg(5)) } else { (0, arg(4)) }; if e == 20 || wide > 0 { pen.ellipse(a as i32 + o.0, b as i32 + o.1, c as i32, d as i32, wide, float(0), float(1), k); r.drawn((c as i32).min(400) * 2, d as i32) } }
+        (3, 18) => { let (x, y, w, h) = (a as i32, b as i32, c as i32, d as i32); r.fill(x.saturating_add(w.min(0)), y.saturating_add(h.min(0)), w.saturating_abs(), h.saturating_abs(), arg(4)) } (3, 60) => { let (o, pen) = (r.set().off, r.pen()); pen.rect(a as i32 + o.0, b as i32 + o.1, 1, 1, c); r.cost(140) }
+        (3, 19 | 20) => { let (o, pen) = (r.set().off, r.pen()); let (wide, k) = if e == 19 { (arg(4) as i32, arg(5)) } else { (0, arg(4)) }; if e == 20 || wide > 0 { pen.ellipse(a as i32 + o.0, b as i32 + o.1, c as i32, d as i32, wide, float(0), float(1), k); let rows = (d as i32).clamp(0, 240) as u64; r.cost(if e == 20 && float(0) == float(1) { 700 + 215 * rows } else { 1500 + 305 * rows }) } }
         (3, 21) => if let Some(q) = Bits::of(a) { r.draw_scaled(q, b as i32, c as i32, float(0), float(1)) },
         (3, 53) => if let Some(q) = Bits::of(a) { r.draw_rotated(q, b as i32, c as i32, float(0), float(1), float(2), float(3), float(4)) },
         (3, 22) => v = { let t = letters(a, b, c); r.draw_text(&t, d as i32, arg(4) as i32) as u32 },

@@ -69,7 +69,7 @@ document.querySelectorAll('[data-k]').forEach(b => { b.onpointerdown = e => { b.
 $('crank').onpointerdown = e => { $('crank').setPointerCapture(e.pointerId); $('crank').onpointermove(e); };
 $('crank').onpointermove = e => { if (!e.buttons) return; const r = $('crank').getBoundingClientRect(); turn(Math.atan2(e.clientX - r.x - r.width / 2, r.y + r.height / 2 - e.clientY) * 180 / Math.PI, false); };
 // ---- Opening things
-$('open').onclick = () => { $('games').hidePopover(); $('file').click(); }; $('folder').onclick = () => { $('games').hidePopover(); $('dir').click(); }; $('file').onchange = $('dir').onchange = e => { if (e.target.files.length) take(gather([...e.target.files])); e.target.value = ''; };
+$('open').onclick = () => { $('games').hidePopover(); $('file').click(); }; $('file').onchange = e => { if (e.target.files.length) take(gather([...e.target.files])); e.target.value = ''; };
 addEventListener('dragover', e => { e.preventDefault(); $('device').classList.add('over'); }); addEventListener('dragleave', e => { if (!e.relatedTarget) $('device').classList.remove('over'); });
 addEventListener('drop', e => { e.preventDefault(); $('device').classList.remove('over'); const l = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean); take(gather([...e.dataTransfer.files], l)); });
 $('real').onchange = e => worker.postMessage({ kind: 'real', on: e.target.checked }); $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'go on' : 'pause'; worker.postMessage({ kind: 'pause', on: paused }); };
