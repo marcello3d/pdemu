@@ -15,7 +15,7 @@ export async function unpack(bin) {
   return { image: all.subarray(0, file), size, entry, relocs: all.slice(file, file + relocs * 4) };
 }
 /** Starts the emulator with a program. `files`: name → bytes, `kept`: what the game saved earlier. */
-export async function start(wasm, program, { files = {}, kept = {}, strict = false, log = () => {}, code: seen = () => {} } = {}) {
+export async function start(wasm, program, { files = {}, kept = {}, strict = false, args = '', log = () => {}, code: seen = () => {} } = {}) {
   const table = new WebAssembly.Table({ element: 'anyfunc', initial: 1 });
   let made, stopped = '';
   const read = (at, n) => new Uint8Array(emu.memory.buffer, at, n);
@@ -30,7 +30,7 @@ export async function start(wasm, program, { files = {}, kept = {}, strict = fal
   const file = (name, data, own) => { const n = text.encode(name); put(n, data); emu.file(n.length, own); };
   for (const [n, d] of Object.entries(files)) file(n, d, false);
   for (const [n, d] of Object.entries(kept)) file(n, d, true);
-  if (strict) emu.strict();
+  if (strict) emu.strict(); if (args) { put(text.encode(args)); emu.args(); }
   put(program.image, program.relocs);
   const t0 = performance.now();
   emu.load(program.image.length, program.size, program.relocs.length / 4, program.entry);

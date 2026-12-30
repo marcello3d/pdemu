@@ -7,10 +7,10 @@ const NONE: Rect = Rect { x: 0., y: 0., w: 0., h: 0. };
 #[derive(Clone)]
 pub struct Sprite {
     pos: (f32, f32), center: (f32, f32), size: (f32, f32), image: u32, flip: u32, mode: u32, z: i16, tag: u8, user: u32, stencil: u32, tile: bool, pattern: u32, clip: Option<Box4>,
-    fixed: bool, visible: bool, updates: bool, hits: bool, update: u32, paint: u32, answer: u32, hit: Option<Rect>, here: bool, known: bool,
+    map: u32, fixed: bool, visible: bool, updates: bool, hits: bool, update: u32, paint: u32, answer: u32, hit: Option<Rect>, here: bool, known: bool,
 }
 impl Sprite {
-    fn new() -> Sprite { Sprite { pos: (0., 0.), center: (0.5, 0.5), size: (0., 0.), image: 0, flip: 0, mode: 0, z: 0, tag: 0, user: 0, stencil: 0, tile: false, pattern: 0, clip: None, fixed: false, visible: true, updates: true, hits: true, update: 0, paint: 0, answer: 0, hit: None, here: false, known: true } }
+    fn new() -> Sprite { Sprite { pos: (0., 0.), center: (0.5, 0.5), size: (0., 0.), image: 0, flip: 0, mode: 0, z: 0, tag: 0, user: 0, stencil: 0, tile: false, pattern: 0, clip: None, map: 0, fixed: false, visible: true, updates: true, hits: true, update: 0, paint: 0, answer: 0, hit: None, here: false, known: true } }
     fn bounds(&self) -> Rect { Rect { x: self.pos.0 - self.center.0 * self.size.0, y: self.pos.1 - self.center.1 * self.size.1, w: self.size.0, h: self.size.1 } }
     fn body(&self) -> Rect { let (b, h) = (self.bounds(), self.hit.unwrap_or(NONE)); Rect { x: b.x + h.x, y: b.y + h.y, ..h } }
     fn solid(&self) -> bool { self.here && self.known && self.hits && self.hit.is_some() }
@@ -56,6 +56,7 @@ fn draw() {
             let r = run(); let Some(s) = r.sprites.all.get(&p).filter(|s| s.visible).cloned() else { continue }; let part = meet(spot(&s), area); if empty(part) { continue }
             let (b, o) = (s.bounds(), off(&s)); let old = *r.set(); let depth = r.sets.len(); r.sets.push(Set { to: 0, off: o, clip: Some(part), mode: s.mode, stencil: s.stencil, tile: s.tile, ..old });
             if let Some(i) = Bits::of(s.image) { r.draw_bitmap(i, b.x as i32, b.y as i32, None, s.flip) }
+            else if s.map != 0 { crate::system::call(25, 10, &|_| s.map, &|i| if i == 0 { b.x } else { b.y }); }
             // The part comes with the offset added instead of taken away. The Simulator does it like this.
             else if s.paint != 0 { let q = Rect { x: (part.0 + o.0) as f32, y: (part.1 + o.1) as f32, w: (part.2 - part.0) as f32, h: (part.3 - part.1) as f32 }; guest(s.paint, [p, 0, 0, 0], &[b.x, b.y, b.w, b.h, q.x, q.y, q.w, q.h]); }
             run().sets.truncate(depth);
@@ -63,6 +64,8 @@ fn draw() {
     }
     touched(); run().sprites.painting = false;
 }
+/// One of the tile maps looks different.
+pub fn map_changed(m: u32) { let l: Vec<u32> = run().sprites.all.iter().filter(|(_, s)| s.map == m).map(|(p, _)| *p).collect(); for p in l { mark(p) } }
 fn update() { for p in run().sprites.order.clone() { if let Some(s) = run().sprites.all.get(&p) { if s.updates && s.update != 0 { let f = s.update; run().cost(200); guest(f, [p, 0, 0, 0], &[]); } } } }
 
 // ---- Bumping into each other. Moving a rectangle against another one is moving a point against a larger one; "ti" says how far along the way.
@@ -162,6 +165,7 @@ pub fn call(e: u32, arg: &dyn Fn(u32) -> u32, float: &dyn Fn(usize) -> f32) -> O
             if !l.is_empty() { v = run().take(28 * l.len() as u32); if v != 0 { for (i, (q, a, b)) in l.into_iter().enumerate() { let o = v + 28 * i as u32; poke(o, q); for (k, f) in [a, b, x + d.0 * a, y + d.1 * a, x + d.0 * b, y + d.1 * b].into_iter().enumerate() { poke(o + 4 + 4 * k as u32, f.to_bits()) } } } } }
         54 => v = list(&get().filter(|s| s.solid()).map_or(vec![], |s| within(s.body(), p)), q),
         55 => { let mut o = vec![]; for a in run().sprites.order.clone() { if let Some(s) = run().sprites.all.get(&a).filter(|s| s.solid()).cloned() { for b in within(s.body(), a) { if !o.chunks(2).any(|c: &[u32]| c == [b, a]) { o.extend([a, b]) } } } } v = list(&o, p) }
+        63 => change(p, |s| s.map = q), 64 => v = number(&|s| s.map),
         58 => set(&|s| s.user = q), 59 => v = number(&|s| s.user), 61 => change(p, |s| s.center = (float(0), float(1))),
         65 => if let Some(s) = get().filter(|s| s.here && s.visible) { let (b, o, t) = (s.bounds(), off(&s), rect(0)); let (x, y) = (b.x + t.x + o.0 as f32, b.y + t.y + o.1 as f32); changed(meet(spot(&s), (x.floor() as i32, y.floor() as i32, (x + t.w).ceil() as i32, (y + t.h).ceil() as i32))) },
         _ => return None,

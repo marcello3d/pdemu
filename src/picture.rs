@@ -33,7 +33,7 @@ impl Run {
     /// Before every picture: back to the screen, nothing cut off. The rest stays as it was.
     pub fn unwind(&mut self) { self.set(); self.sets.truncate(1); let s = self.set(); s.to = 0; s.clip = None; s.stencil = 0; }
     pub fn pen(&mut self) -> Pen {
-        let s = *self.set(); let to = if s.to == 0 { SCREEN } else { Bits::of(s.to).unwrap_or(Bits::NONE) }; let all = (0, 0, to.w, to.h);
+        let s = *self.set(); let to = if s.to == 0 { SCREEN } else { Bits::of(s.to).unwrap_or(Bits::NONE) }; let all = if s.to == 0 { (0, 0, 400 / self.view.scale, 240 / self.view.scale) } else { (0, 0, to.w, to.h) };
         Pen { to, clip: s.clip.map_or(all, |c| meet(c, all)), stencil: Bits::of(s.stencil).map(|b| (b, s.tile)) }
     }
     // ---- Drawing takes time: so many cycles for each row, and for each word of 32 dots in it. What lines up with whole bytes is cheaper. All of this fits what a real Playdate took, see bench/system.

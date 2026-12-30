@@ -18,7 +18,7 @@ A Playdate emulator for the browser. Drop in a game written in C or Rust: its AR
 
 - Games in Lua, also C games that start from Lua. They need the Playdate's own system.
 - Games from the Catalog that are locked to a Playdate.
-- Polygons, tile maps, videos, synthesizers, effects and MP3 music. Sprites, and sounds from files, do work. The page lists what a game asked for and did not get.
+- Synthesizers, effects and MP3 music. Sprites, polygons, tile maps, videos, and sounds from files, do work. The page lists what a game asked for and did not get.
 
 ## Building
 

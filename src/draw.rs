@@ -46,17 +46,38 @@ impl Pen {
         for a in x >> 3..=(end - 1) >> 3 { let mut m = there; if a == x >> 3 { m &= 0xff >> (x & 7) } if a == (end - 1) >> 3 { m &= 0xffu8 << (7 - (end - 1 & 7)) } self.byte(a * 8, y, m, v, k == 3, k == 2) }
     }
     pub fn rect(&self, x: i32, y: i32, w: i32, h: i32, k: u32) { let (l, t, r, b) = boxed(x, y, w, h); for q in t.max(self.clip.1)..b.min(self.clip.3) { self.span(l, r, q, k) } }
-    pub fn line(&self, x: i32, y: i32, x2: i32, y2: i32, wide: i32, k: u32) {
-        let n = (x2 - x).abs().max((y2 - y).abs()).clamp(1, 4000); let w = wide.max(1);
-        for i in 0..=n { let (a, b) = (x + (x2 - x) * i / n - w / 2, y + (y2 - y) * i / n - w / 2); self.rect(a, b, w, w, k) }
-    }
-    pub fn triangle(&self, q: [(i32, i32); 3], k: u32) {
-        let (top, end) = (q.iter().map(|q| q.1).min().unwrap(), q.iter().map(|q| q.1).max().unwrap());
-        for y in top.max(self.clip.1)..=end.min(self.clip.3 - 1) {
-            let (mut l, mut r) = (i32::MAX, i32::MIN);
-            for i in 0..3 { let ((a, b), (c, d)) = (q[i], q[(i + 1) % 3]); if y < b.min(d) || y > b.max(d) { continue } for x in if b == d { [a, c] } else { [a + ((c - a) as i64 * (y - b) as i64 / (d - b) as i64) as i32; 2] } { l = l.min(x); r = r.max(x) } }
-            self.rect(l, y, r - l + 1, 1, k)
+    /// A line has its middle on its ends. `ends`: cut off there, or longer by half its width, or round.
+    pub fn line(&self, x: i32, y: i32, x2: i32, y2: i32, wide: i32, ends: u32, k: u32) {
+        if wide <= 1 { let n = (x2 - x).abs().max((y2 - y).abs()).clamp(1, 4000); for i in 0..=n { let (a, b) = (x + (x2 - x) * i / n, y + (y2 - y) * i / n); self.rect(a, b, 1, 1, k) } return }
+        let (dx, dy) = ((x2 - x) as f32, (y2 - y) as f32); let far = dx.hypot(dy); let half = wide as f32 / 2.; let (u, v) = if far == 0. { (0., 0.) } else { (dx / far * half, dy / far * half) }; let long = if ends == 1 { 1. } else { 0. };
+        if far > 0. {
+            // An odd width has its middle in the middle of a dot, but only across the line. Where dots at the edge count was fitted to the Simulator.
+            let (a, b) = if wide & 1 == 0 { (0., 0.) } else if dy.abs() >= dx.abs() { (0.5, 0.) } else { (0., 0.5) }; let p = |x: i32, y: i32, s: f32, t: f32| (x as f32 + a + s * u * long - t * v, y as f32 + b + s * v * long + t * u);
+            let q = [p(x, y, -1., -1.), p(x2, y2, 1., -1.), p(x2, y2, 1., 1.), p(x, y, -1., 1.)]; let (top, end) = q.iter().fold((f32::MAX, f32::MIN), |m, q| (m.0.min(q.1), m.1.max(q.1)));
+            for y in (top.floor() as i32 - 1).max(self.clip.1)..(end.ceil() as i32 + 1).min(self.clip.3) {
+                let s = y as f32 + 0.49; let (mut l, mut r) = (f32::MAX, f32::MIN); for i in 0..4 { let ((a, b), (c, d)) = (q[i], q[(i + 1) % 4]); if b <= s && s < d || d <= s && s < b { let x = a + (c - a) * (s - b) / (d - b); l = l.min(x); r = r.max(x) } } if l < r { self.span((l - 0.75).ceil() as i32, (r - 0.75).ceil() as i32, y, k) }
+            }
         }
+        if ends == 2 { for (a, b) in [(x, y), (x2, y2)] { self.ellipse(a - wide / 2, b - wide / 2, wide, wide, 0, 0., 0., k); if far == 0. { break } } }
+    }
+    pub fn triangle(&self, q: [(i32, i32); 3], k: u32) { self.polygon(&q, false, k); }
+    /// Everything within these corners; `odd`: not what is within twice. Returns how many rows and dots that were.
+    /// Edges are followed as when drawing lines dot by dot: this gives the same dots as the Simulator.
+    pub fn polygon(&self, q: &[(i32, i32)], odd: bool, k: u32) -> (u64, u64) {
+        let edge = |(x0, y0): (i64, i64), (x1, y1): (i64, i64), y: i64| { let (dx, dy, t) = (x1 - x0, y1 - y0, y - y0); if dx.abs() < dy { if dx >= 0 { x0 + (2 * dx * t + dy).div_euclid(2 * dy) } else { x0 - (-2 * dx * t + dy).div_euclid(2 * dy) } } else if dx > 0 { x0 + (dx * (2 * t + 1)).div_euclid(2 * dy) + 1 } else { x0 - (-dx * (2 * t + 1)).div_euclid(2 * dy) - 1 } };
+        let q: Vec<_> = q.iter().map(|p| (p.0 as i64, p.1 as i64)).collect(); let (Some(top), Some(end)) = (q.iter().map(|q| q.1).min(), q.iter().map(|q| q.1).max()) else { return (0, 0) }; let (mut rows, mut dots) = (0, 0); let mut c: Vec<(i64, i32)> = vec![];
+        for y in top.max(self.clip.1 as i64)..end.min(self.clip.3 as i64) {
+            c.clear(); for i in 0..q.len() { let (a, b) = (q[i], q[(i + 1) % q.len()]); if a.1 <= y && y < b.1 { c.push((edge(a, b, y), 1)) } else if b.1 <= y && y < a.1 { c.push((edge(b, a, y), -1)) } }
+            c.sort(); let mut n = 0; rows += 1; for i in 0..c.len().saturating_sub(1) { n += if odd { 1 } else { c[i].1 }; if (if odd { n & 1 } else { n }) != 0 { let (a, b) = (c[i].0.max(0) as i32, c[i + 1].0.min(0x4000) as i32); if b > a { dots += (b - a) as u64; self.span(a, b, y as i32, k) } } }
+        }
+        (rows, dots)
+    }
+    /// A rectangle with round corners, or a frame of it. The line lies in the middle of the frame.
+    pub fn rounded(&self, x: i32, y: i32, w: i32, h: i32, round: i32, wide: i32, k: u32) {
+        if w <= 0 || h <= 0 { return } let half = wide / 2;
+        let cut = |i: i32, w: i32, h: i32, r: f32| { let m = w.min(h); let r = r.max(if wide > 0 { 0. } else { 1. }).min(m as f32 / 2.); let j = i.min(h - 1 - i) as f32 + 0.5; if j >= r { return 0 } let d = r - j; let q = (r * r - (r * 0.7).min(4.) - d * d).max(0.).sqrt(); (r - q - 0.5).ceil().max(0.).min(w as f32 / 2.) as i32 };
+        let (x, y, w, h, r) = (x - half, y - half, w + 2 * half, h + 2 * half, round.max(0) as f32); let (iw, ih) = (w - 2 * wide, h - 2 * wide);
+        for i in (self.clip.1 - y).max(0)..h.min(self.clip.3 - y) { let a = cut(i, w, h, if wide > 1 { r + ((wide - 1) as f32 / 2.).min(1.) } else { r }); let j = i - wide; if wide > 0 && j >= 0 && j < ih && iw > 0 { let b = wide + cut(j, iw, ih, r - (wide as f32 * 0.6).floor()); self.span(x + a, x + b, y + i, k); self.span(x + w - b, x + w - a, y + i, k) } else { self.span(x + a, x + w - a, y + i, k) } }
     }
     /// An ellipse, or a ring of it that is `wide`, or only the part between two angles: from the top, with the clock, measured as if it were a circle.
     pub fn ellipse(&self, x: i32, y: i32, w: i32, h: i32, wide: i32, from: f32, to: f32, k: u32) {

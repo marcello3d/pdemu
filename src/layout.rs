@@ -16,4 +16,4 @@ pub const TCM: u32 = FAST;
 pub const STACK: u32 = TCM + 0x9b80;
 pub const FRAME: u32 = FAST + 0x4_0000;
 /// The system's functions: so many tables of 128.
-pub const TABLES: u32 = 32;
+pub const TABLES: u32 = 34;

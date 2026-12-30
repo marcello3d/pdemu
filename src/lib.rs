@@ -1,5 +1,5 @@
 //! Emulates a Playdate in a browser: page.js gives it a program, and it gives back pictures, sound and how long each picture took.
-mod decode; mod draw; mod inflate; mod layout; mod names; mod picture; mod run; mod sound; mod sprite; mod text; mod translate;
+mod decode; mod draw; mod inflate; mod json; mod layout; mod names; mod picture; mod run; mod sound; mod sprite; mod system; mod text; mod translate;
 use run::run;
 static mut BOX: Vec<u8> = Vec::new();
 /// Room for something from outside; the next call takes it.
@@ -18,6 +18,10 @@ fn words(b: &[u8]) -> Vec<u32> { b.chunks_exact(4).map(|c| u32::from_le_bytes(c.
 #[no_mangle] extern "C" fn picture() -> f64 { run().picture() }
 #[no_mangle] extern "C" fn wait(ms: f64) { run().wait(ms) }
 #[no_mangle] extern "C" fn event(entry: u32, what: u32) { run().event(entry, what) }
+/// Seconds since 2000, where the player is.
+#[no_mangle] extern "C" fn clock(t: f64) { run().epoch = t }
+/// What the program was started with: only after it started itself anew.
+#[no_mangle] extern "C" fn args() { let b = std::mem::take(boxed()); run().args = String::from_utf8_lossy(&b).into_owned() }
 #[no_mangle] extern "C" fn message() { let b = std::mem::take(boxed()); run().message(&String::from_utf8_lossy(&b)) }
 #[no_mangle] extern "C" fn strict() { run().strict = true }
 #[no_mangle] extern "C" fn micros() -> f64 { run().micros() }
