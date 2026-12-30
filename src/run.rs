@@ -14,7 +14,7 @@ extern "C" {
 pub struct File { name: String, data: Vec<u8>, at: usize, writing: bool }
 #[derive(Default)]
 pub struct Run {
-    total: u64, rest: f64, // cycles so far, and microseconds spent waiting for the next picture
+    total: u64, system: u64, /* the part of it that the system took: that was measured as it is, so it is not multiplied by `pace` */ rest: f64, // cycles so far, and microseconds spent waiting for the next picture
     dice: u32, free_at: u64, mark: u64, owed: u64, last_word: u32,
     pub spent: [f64; 6], // cycles: waiting for code, data, writes; calls of the system; pictures; sound in all
     zero: f64, heard: f64, sounding: bool, pub update: (u32, u32), serial: u32, sources: Vec<(u32, u32, bool)>,
@@ -47,9 +47,9 @@ impl Run {
     fn line(&mut self, now: u64, whole: u64) -> u64 { self.drain(now); let at = now.max(self.free_at) + if self.owed > 0 { WORD / 2 } else { 0 }; self.free_at = at + whole; at + FIRST - now }
     pub fn start_over(&mut self, t: f64) { self.zero = t; self.heard = t }
     /// Something the system does takes so many cycles.
-    pub fn cost(&mut self, n: u64) { self.total += n; self.spent[3] += n as f64 }
+    pub fn cost(&mut self, n: u64) { self.total += n; self.system += n; self.spent[3] += n as f64 }
     pub fn cycles(&self) -> f64 { self.total as f64 }
-    pub fn micros(&self) -> f64 { if self.even > 0. { return self.even } self.total as f64 / MHZ * self.pace + self.rest }
+    pub fn micros(&self) -> f64 { if self.even > 0. { return self.even } ((self.total - self.system) as f64 * self.pace + self.system as f64) / MHZ + self.rest }
 }
 #[no_mangle] extern "C" fn miss_i(line: u32, words: u32, cy: i32) -> i32 {
     let r = run(); let w = r.roll() >> 7 & 1; poke(ITAG + (line & 63) * 8 + w * 4, line);
@@ -163,7 +163,7 @@ fn lacks(k: u32) { if run().missing.insert(k) { tell(&format!("? {}", crate::nam
 /// The program calls the system: table and place in it, as they stand in the Playdate's pd_api.h.
 #[no_mangle] extern "C" fn host(k: u32, a: u32, b: u32, c: u32, d: u32, sp: u32, cy: i32) -> i32 {
     if cfg!(feature = "trace") && k == !0 { tell(&format!("T {a:x} {b:x} {c:x} {d:x} {sp:x}")); return cy }
-    let r = run(); let (t, e) = (k >> 7, k & 127); let cost = match (t, e) { (1, 31) => 640, (1, 9 | 12 | 14) => 30, (1, 2) => 4000, (1, 0) => 2500, (1, 1) => 7000, (1, _) => 380, (3, 5) => 25, (3, 11 | 12) => 400, (6, 12 | 14 | 15) => 360, (6, 4 | 5) => 2850, (6, 6) => 3500, (3 | 6, _) => 70, _ => 400 }; r.total += cy as u64 + cost; r.spent[3] += cost as f64;
+    let r = run(); let (t, e) = (k >> 7, k & 127); let cost = match (t, e) { (1, 31) => 640, (1, 9 | 12 | 14) => 30, (1, 2) => 4000, (1, 0) => 2500, (1, 1) => 7000, (1, _) => 380, (3, 5) => 25, (3, 11 | 12) => 180, (6, 12 | 14 | 15) => 450, (6, 50..=55) => 1500, (6, 4 | 5) => 2850, (6, 6) => 3500, (3 | 6, _) => 70, _ => 400 }; r.total += cy as u64; r.cost(cost);
     let mut v = 0u32; let mut f = None; let regs = [a, b, c, d]; let arg = |i: u32| if i < 4 { regs[i as usize] } else { peek(sp + 4 * (i - 4)) }; let floats: [u32; 5] = std::array::from_fn(|i| peek(COSTS_END + 16 + 4 * i as u32)); let float = |i: usize| f32::from_bits(floats[i]);
     match (t, e) {
         (1, 0) => v = r.realloc(a, b),
@@ -202,11 +202,11 @@ fn lacks(k: u32) { if run().missing.insert(k) { tell(&format!("? {}", crate::nam
         (3, 11) => { let mut s = *r.set(); s.to = a; if a != 0 { s.off = (0, 0); s.clip = None; s.stencil = 0 } r.sets.push(s) } (3, 12) => if r.sets.len() > 1 { r.sets.pop(); },
         (3, 13) => if let Some(q) = Bits::of(a) { r.draw_bitmap(q, b as i32, c as i32, None, d) },
         (3, 14) => if let Some(q) = Bits::of(a) { r.draw_bitmap(q, b as i32, c as i32, Some(boxed(b as i32, c as i32, d as i32, arg(4) as i32)), arg(5)) },
-        (3, 15) => { let (o, pen) = (r.set().off, r.pen()); pen.line(a as i32 + o.0, b as i32 + o.1, c as i32 + o.0, d as i32 + o.1, arg(4) as i32, arg(5)); let far = |p: u32, q: u32, most: u32| (p as i32).abs_diff(q as i32).min(most) as u64; r.cost(500 + (far(b, d, 239) + 1) * (145 + 22 * arg(4).clamp(1, 50) as u64) + 10 * far(a, c, 400)) }
-        (3, 16) => { let (o, pen) = (r.set().off, r.pen()); let p = |i| (arg(i) as i32 + o.0, arg(i + 1) as i32 + o.1); pen.triangle([p(0), p(2), p(4)], arg(6)); let y = [p(0).1, p(2).1, p(4).1].map(|v| v.clamp(0, 240)); r.cost(800 + 290 * (y.iter().max().unwrap() - y.iter().min().unwrap()) as u64) }
+        (3, 15) => { let (o, pen) = (r.set().off, r.pen()); pen.line(a as i32 + o.0, b as i32 + o.1, c as i32 + o.0, d as i32 + o.1, arg(4) as i32, arg(5)); let far = |p: u32, q: u32, most: u32| (p as i32).abs_diff(q as i32).min(most) as u64; let (w, h, wide) = (far(a, c, 400), far(b, d, 239), arg(4).clamp(1, 50) as u64); r.cost(if wide == 1 && w == 0 { 310 + 175 * h } else if wide == 1 { 310 + 199 * h + 14 * w - 38 * w.min(h) } else { 1000 + 225 * h + 47 * w.min(h) + 258 * wide }); r.noted() }
+        (3, 16) => { let (o, pen) = (r.set().off, r.pen()); let p = |i| (arg(i) as i32 + o.0, arg(i + 1) as i32 + o.1); pen.triangle([p(0), p(2), p(4)], arg(6)); let far = |v: [i32; 3], most: i32| { let v = v.map(|v| v.clamp(0, most)); (v.iter().max().unwrap() - v.iter().min().unwrap()) as u64 }; r.cost(50 + 221 * far([p(0).1, p(2).1, p(4).1], 240) + 85 * far([p(0).0, p(2).0, p(4).0], 400)); r.noted() }
         (3, 17) => { let (x, y, w, h, k) = (a as i32, b as i32, c as i32, d as i32, arg(4)); r.fill(x, y, w, 1, k); if h > 1 { r.fill(x, y + h - 1, w, 1, k) } r.fill(x, y + 1, 1, h - 2, k); if w > 1 { r.fill(x + w - 1, y + 1, 1, h - 2, k) } }
-        (3, 18) => { let (x, y, w, h) = (a as i32, b as i32, c as i32, d as i32); r.fill(x.saturating_add(w.min(0)), y.saturating_add(h.min(0)), w.saturating_abs(), h.saturating_abs(), arg(4)) } (3, 60) => { let (o, pen) = (r.set().off, r.pen()); pen.rect(a as i32 + o.0, b as i32 + o.1, 1, 1, c); r.cost(140) }
-        (3, 19 | 20) => { let (o, pen) = (r.set().off, r.pen()); let (wide, k) = if e == 19 { (arg(4) as i32, arg(5)) } else { (0, arg(4)) }; if e == 20 || wide > 0 { pen.ellipse(a as i32 + o.0, b as i32 + o.1, c as i32, d as i32, wide, float(0), float(1), k); let rows = (d as i32).clamp(0, 240) as u64; r.cost(if e == 20 && float(0) == float(1) { 700 + 215 * rows } else { 1500 + 305 * rows }) } }
+        (3, 18) => { let (x, y, w, h) = (a as i32, b as i32, c as i32, d as i32); r.fill(x.saturating_add(w.min(0)), y.saturating_add(h.min(0)), w.saturating_abs(), h.saturating_abs(), arg(4)) } (3, 60) => { let (o, pen) = (r.set().off, r.pen()); pen.rect(a as i32 + o.0, b as i32 + o.1, 1, 1, c); r.cost(180); r.noted() }
+        (3, 19 | 20) => { let (o, pen) = (r.set().off, r.pen()); let (wide, k) = if e == 19 { (arg(4) as i32, arg(5)) } else { (0, arg(4)) }; if e == 20 || wide > 0 { pen.ellipse(a as i32 + o.0, b as i32 + o.1, c as i32, d as i32, wide, float(0), float(1), k); let (w, rows) = ((c as i32).clamp(0, 400) as u64, (d as i32).clamp(0, 240) as u64); r.cost(if e == 20 && float(0) == float(1) { 1100 + 164 * rows + w * rows * 3 / 10 } else { 470 + 337 * rows + 2 * w }); r.noted() } }
         (3, 21) => if let Some(q) = Bits::of(a) { r.draw_scaled(q, b as i32, c as i32, float(0), float(1)) },
         (3, 53) => if let Some(q) = Bits::of(a) { r.draw_rotated(q, b as i32, c as i32, float(0), float(1), float(2), float(3), float(4)) },
         (3, 22) => v = { let t = letters(a, b, c); r.draw_text(&t, d as i32, arg(4) as i32) as u32 },

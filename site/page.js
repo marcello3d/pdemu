@@ -34,8 +34,8 @@ const PARTS = ['computing', 'wait: code', 'wait: data', 'wait: write', 'system']
 const left = (s, n) => String(s).padEnd(n), right = (s, n) => String(s).padStart(n);
 function hood(m) {
   const ms = sums.ms / sums.n, slow = m.behind && sums.took > sums.whole;
-  $('top').innerHTML = [['fps', `<i>${(1000 * sums.n / sums.whole).toFixed(1)}</i>`], ['frame', `${ms.toFixed(1)} ms`], ['cycles', `${(sums.all * PACE / sums.n / 1e6).toFixed(1)} M per frame, of 168 M a second`], ['host', `${(sums.took / sums.n).toFixed(1)} ms per frame${slow ? '  <i>too slow: slow motion</i>' : ''}`]].map(([a, b]) => `${left(a, 8)}<b>${b}</b>`).join('\n');
-  const p = [sums.all - sums.p.reduce((a, b) => a + b), ...sums.p].map(v => Math.max(0, v) / sums.all);
+  $('top').innerHTML = [['fps', `<i>${(1000 * sums.n / sums.whole).toFixed(1)}</i>`], ['frame', `${ms.toFixed(1)} ms`], ['cycles', `${(ms * 0.168).toFixed(1)} M per frame, of 168 M a second`], ['host', `${(sums.took / sums.n).toFixed(1)} ms per frame${slow ? '  <i>too slow: slow motion</i>' : ''}`]].map(([a, b]) => `${left(a, 8)}<b>${b}</b>`).join('\n');
+  const c = [sums.all - sums.p.reduce((a, b) => a + b), ...sums.p].map((v, i) => Math.max(0, v) * (i < 4 ? PACE : 1)), all = c.reduce((a, b) => a + b) || 1, p = c.map(v => v / all); // the system's part was measured as it is
   $('parts').innerHTML = p.map((v, i) => { const n = Math.round(v * 14); return `${left(PARTS[i], 12)}<i>${'#'.repeat(n)}</i>${'.'.repeat(14 - n)}<b>${right((v * ms).toFixed(1), 6)}</b> ms${right((v * 100).toFixed(0), 4)}%`; }).join('\n');
   // Three pictures to a sign, the slowest counts. Five lines high.
   const top = Math.max(100, Math.ceil(Math.max(...times) / 50) * 50), cells = []; for (let i = 0; i < times.length; i += 3) cells.push(Math.max(...times.slice(i, i + 3))); const rows = [];

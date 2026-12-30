@@ -12,6 +12,8 @@ static const char* TEXT = "The quick brown fox jumps over lazy dogs"; // 40 lett
     pd->system->logToConsole("@ %s %d %d %d", name, (int)(best * 1e6f), (int)(sum / 5 * 1e6f), (int)(n)); } while (0)
 static char name[60]; static const char* N(const char* f, int a) { snprintf(name, sizeof name, f, a); return name; }
 static void shapes(void) {
+    // What reading the clock costs: it is in every line, once for all n.
+    R("nothing", 1, (void)i); R("nothing_20", 20, (void)i); static volatile int sink; R("nothing_done", 1, sink++);
     R("offset", 500, g->setDrawOffset(0, 0)); R("pixel", 500, g->setPixel(50, 50, kColorBlack));
     static const int W[] = { 1, 8, 32, 100, 200 }; for (int k = 0; k < 5; k++) { int w = W[k]; R(N("fill_%d", w), 100, g->fillRect(3, 3, w, w, kColorBlack)); }
     R("fill_wide", 200, g->fillRect(0, 9, 400, 1, kColorBlack)); R("fill_tall", 100, g->fillRect(9, 0, 1, 240, kColorBlack)); R("fill_aligned_100", 100, g->fillRect(32, 3, 96, 100, kColorBlack)); R("fill_screen", 20, g->fillRect(0, 0, 400, 240, kColorBlack));
@@ -65,9 +67,68 @@ static void sounds(int k) {
     else if (k == 3) { R("count_file_packed", 1, count()); pd->sound->fileplayer->stop(song); pd->sound->fileplayer->loadIntoPlayer(song, "sounds/both"); pd->sound->fileplayer->play(song, 0); }
     else if (k == 4) { R("count_file_both", 1, count()); pd->sound->fileplayer->stop(song); }
 }
+// ---- Second round: the same in small steps, to find the formulas.
+static char name2[60];
+#define N3(f, a, b, c) (snprintf(name2, sizeof name2, f, a, b, c), name2)
+static void fine_fills(void) {
+    static const short X[] = { 0, 3, 16, 31 }, W[] = { 1, 4, 16, 29, 32, 33, 61, 64, 128, 200, 369 };
+    for (int o = 0; o < 4; o++) for (int k = 0; k < 11; k++) R(N3("f_fill_%d_%d_%d", X[o], W[k], 50), 20, g->fillRect(X[o], 3, W[k], 50, kColorBlack));
+    static const short H[] = { 1, 5, 20, 200 }; for (int o = 0; o < 4; o++) for (int k = 0; k < 11; k += 5) R(N3("f_fill_%d_%d_%d", 3, W[k], H[o]), 20, g->fillRect(3, 3, W[k], H[o], kColorBlack));
+    static const short L[][2] = { { 100, 0 }, { 390, 0 }, { 0, 100 }, { 100, 5 }, { 100, 30 }, { 100, 100 }, { 30, 100 }, { 5, 100 }, { 200, 100 }, { 20, 10 }, { 8, 8 } }, T[] = { 1, 2, 3, 6 };
+    for (int o = 0; o < 11; o++) for (int k = 0; k < 4; k++) R(N3("f_line_%d_%d_%d", L[o][0], L[o][1], T[k]), 10, g->drawLine(5, 7, 5 + L[o][0], 7 + L[o][1], T[k], kColorBlack));
+    static const short D[] = { 5, 10, 16, 24, 32, 40, 60, 80, 120, 160, 220 }; for (int o = 0; o < 11; o++) { int d = D[o]; R(N3("f_disc_%d_%d_%d", d, d, 0), 10, g->fillEllipse(5, 5, d, d, 0, 0, kColorBlack)); R(N3("f_ring_%d_%d_%d", d, d, 1), 10, g->drawEllipse(5, 5, d, d, 1, 0, 0, kColorBlack)); R(N3("f_ring_%d_%d_%d", d, d, 3), 10, g->drawEllipse(5, 5, d, d, 3, 0, 0, kColorBlack)); }
+    R(N3("f_disc_%d_%d_%d", 100, 30, 0), 10, g->fillEllipse(5, 5, 100, 30, 0, 0, kColorBlack)); R(N3("f_disc_%d_%d_%d", 30, 100, 0), 10, g->fillEllipse(5, 5, 30, 100, 0, 0, kColorBlack)); R(N3("f_ring_%d_%d_%d", 100, 30, 1), 10, g->drawEllipse(5, 5, 100, 30, 1, 0, 0, kColorBlack)); R(N3("f_ring_%d_%d_%d", 30, 100, 1), 10, g->drawEllipse(5, 5, 30, 100, 1, 0, 0, kColorBlack));
+    static const short C[][2] = { { 10, 10 }, { 40, 10 }, { 10, 40 }, { 60, 60 }, { 150, 40 }, { 40, 150 }, { 200, 200 } }; for (int o = 0; o < 7; o++) { int w = C[o][0], h = C[o][1]; R(N3("f_tri_%d_%d_%d", w, h, 0), 10, g->fillTriangle(5, 5, 5 + w, 5 + h / 3, 5 + w / 4, 5 + h, kColorBlack)); }
+}
+static LCDBitmap* made(int w, int h, int holed) { LCDBitmap* b = g->newBitmap(w, h, holed ? kColorClear : kColorWhite); g->pushContext(b); g->fillRect(w / 8, h / 8, w * 3 / 4, h * 3 / 4, (LCDColor)grey); g->popContext(); return b; }
+static void fine_bitmaps(int part) {
+    static const short W[] = { 5, 8, 16, 24, 32, 48, 64, 96, 128, 200 }, X[] = { 0, 1, 8, 16, 24, 31 };
+    for (int q = 0; q < 2; q++) for (int k = part * 5; k < part * 5 + 5; k++) { LCDBitmap* b = made(W[k], 20, q); for (int o = 0; o < 6; o++) R(N3(q ? "f_holed_%d_%d_%d" : "f_plain_%d_%d_%d", X[o], W[k], 20), 20, g->drawBitmap(b, X[o], 3, 0)); g->freeBitmap(b); }
+    static const short H[] = { 1, 5, 60, 150 }; for (int q = 0; q < 2; q++) for (int k = 0; k < 4; k++) { int w = part ? 100 : 24; LCDBitmap* b = made(w, H[k], q); for (int o = 0; o < 2; o++) R(N3(q ? "f_holed_%d_%d_%d" : "f_plain_%d_%d_%d", o * 9, w, H[k]), 20, g->drawBitmap(b, o * 9, 3, 0)); g->freeBitmap(b); }
+    if (part) return; LCDBitmap *a = made(20, 20, 1), *b = made(50, 30, 0), *c = made(100, 100, 1);
+    static const float S[] = { .25f, .5f, .8f, 1.5f, 2, 3 }; for (int o = 0; o < 6; o++) { R(N3("f_scale_%d_%d_%d", 20, 20, (int)(S[o] * 100)), 4, g->drawScaledBitmap(a, 5, 5, S[o], S[o])); R(N3("f_scale_%d_%d_%d", 50, 30, (int)(S[o] * 100)), 4, g->drawScaledBitmap(b, 5, 5, S[o], S[o])); if (S[o] <= 2) R(N3("f_scale_%d_%d_%d", 100, 100, (int)(S[o] * 100)), 2, g->drawScaledBitmap(c, 5, 5, S[o], S[o])); }
+    static const short T[] = { 0, 10, 45, 90, 135 }; for (int o = 0; o < 5; o++) { R(N3("f_turn_%d_%d_%d", 20, 20, T[o]), 4, g->drawRotatedBitmap(a, 200, 120, T[o], .5f, .5f, 1, 1)); R(N3("f_turn_%d_%d_%d", 50, 30, T[o]), 4, g->drawRotatedBitmap(b, 200, 120, T[o], .5f, .5f, 1, 1)); R(N3("f_turn_%d_%d_%d", 100, 100, T[o]), 1, g->drawRotatedBitmap(c, 200, 120, T[o], .5f, .5f, 1, 1)); }
+    g->freeBitmap(a); g->freeBitmap(b); g->freeBitmap(c);
+}
+static void fine_words(int round) { // 0: before anybody asked for a letter's bitmap, 1: after
+    g->setFont(font); static const char* S[] = { "The quick ", "abcdefgh", "eeeeeeee", "minimum minimum", "a", "0123456789" };
+    for (int o = 0; o < 6; o++) { R(N3("f_word_%d_%d_%d", o, strlen(S[o]), round), 6, g->drawText(S[o], strlen(S[o]), kASCIIEncoding, 0, 3)); R(N3("f_word_%d_%d_%d", o, strlen(S[o]), round + 10), 6, g->drawText(S[o], strlen(S[o]), kASCIIEncoding, 3, 3)); }
+}
+// The first tests ran before there was any sprite. From then on the system keeps a list of what was drawn on the screen.
+static void again(void) {
+    R("again_fill_1", 100, g->fillRect(3, 3, 1, 1, kColorBlack)); R("again_fill_32", 100, g->fillRect(3, 3, 32, 32, kColorBlack)); R("again_plain_8", 50, g->drawBitmap(plain[0], 0, 3, 0)); R("again_holed_8", 50, g->drawBitmap(holed[0], 0, 3, 0)); R("again_line_tall", 100, g->drawLine(9, 3, 9, 203, 1, kColorBlack)); R("again_text_1", 10, g->drawText(TEXT, 1, kASCIIEncoding, 3, 3)); R("again_text_10", 10, g->drawText(TEXT, 10, kASCIIEncoding, 3, 3)); R("again_pixel", 500, g->setPixel(50, 50, kColorBlack));
+    g->pushContext(target); R("away_fill_1", 100, g->fillRect(3, 3, 1, 1, kColorBlack)); R("away_plain_8", 50, g->drawBitmap(plain[0], 0, 3, 0)); g->popContext();
+}
+static void fine_texts(void) {
+    fine_words(0); g->setFont(font); static const char* A = "abcdefghijklmnopqrstuvwxyzABCIMW .,0123456789"; int w, h, r, adv; uint8_t *m, *d; LCDBitmap* b;
+    for (const char* c = A; *c; c++) { g->getPageGlyph(g->getFontPage(font, *c), *c, &b, &adv); g->getBitmapData(b, &w, &h, &r, &m, &d); pd->system->logToConsole("# %d %d %d %d", *c, w, h, adv); }
+    for (const char* c = A; *c; c++) { char t[8]; for (int o = 0; o < 8; o++) t[o] = *c; R(N3("f_letter_%d_%d_%d", *c, 1, 0), 10, g->drawText(t, 1, kASCIIEncoding, 0, 3)); R(N3("f_letter_%d_%d_%d", *c, 8, 0), 6, g->drawText(t, 8, kASCIIEncoding, 0, 3)); }
+    for (int o = 0; o < 32; o += 5) R(N3("f_letter_%d_%d_%d", 'e', 1, o), 10, g->drawText("e", 1, kASCIIEncoding, o, 3));
+    static const char* S[] = { "ee", "eee", "eeee", "eeeeeeeeeeeeeeee", "llll", "abcd", "abcdefgh", "The quic", "abababab", "e e e e ", "AVAVAVAV", "minimum minimum", "0123456789" }; for (int o = 0; o < 13; o++) R(N3("f_string_%d_%d_%d", o, strlen(S[o]), 0), 6, g->drawText(S[o], strlen(S[o]), kASCIIEncoding, 0, 3));
+    fine_words(1);
+    static const char* F[] = { "fonts/Nontendo-Light", "fonts/Sasser-Slab", "fonts/Newsleak-Serif", "fonts/Asheville-Sans-14-Bold" }; for (int o = 0; o < 4; o++) { const char* e; LCDFont* q = g->loadFont(F[o], &e); if (!q) continue; g->setFont(q); g->getPageGlyph(g->getFontPage(q, 'a'), 'a', &b, &adv); g->getBitmapData(b, &w, &h, &r, &m, &d); pd->system->logToConsole("# font %d %d %d", o, w, h);
+        R(N3("f_font_%d_%d_%d", o, 1, 0), 10, g->drawText(TEXT, 1, kASCIIEncoding, 3, 3)); R(N3("f_font_%d_%d_%d", o, 10, 0), 6, g->drawText(TEXT, 10, kASCIIEncoding, 3, 3)); R(N3("f_font_%d_%d_%d", o, 30, 0), 4, g->drawText(TEXT, 30, kASCIIEncoding, 3, 3)); } g->setFont(font);
+    for (int o = 0; o <= 12; o += 3) R(N3("f_empty_%d_%d_%d", o, 0, 0), 20, g->drawText("            ", o, kASCIIEncoding, 0, 3));
+}
+static void fine_sprites(void) {
+    static const int C[] = { 2, 4, 12, 16, 20, 24, 28, 36, 40, 48, 56 }; n_all = 0;
+    for (int k = 0; k < 11; k++) { int n = C[k]; more(n); R(N3("f_still_%d_%d_%d", n, 0, 0), 10, sp->updateAndDrawSprites()); R(N3("f_one_%d_%d_%d", n, 1, 0), 6, sp->moveBy(all[0], i & 1 ? 1 : -1, 0); sp->updateAndDrawSprites());
+        for (int q = 2; q <= n; q *= 2) R(N3("f_some_%d_%d_%d", n, q, 0), 2, for (int j = 0; j < q; j++) sp->moveBy(all[j], i & 1 ? 1 : -1, 0); sp->updateAndDrawSprites()); }
+    sp->removeAllSprites(); sp->drawSprites();
+}
+// ---- Pictures as games draw them. No formula is fitted to these: they show how far off the whole is.
+static void scene_shapes(int i) { g->clear(kColorWhite); for (int k = 0; k < 5; k++) { g->drawLine(k * 90, 0, k * 90, 200, 1, kColorBlack); g->drawLine(k * 90 + 9, 0, k * 90 + 9, 200, 1, kColorBlack); g->drawLine(k * 80, 60, k * 80 + 40, 20, 1, kColorBlack); } g->fillRect(20 + i, 50, 150, 90, kColorWhite); g->drawRect(20 + i, 50, 150, 90, kColorBlack); for (int k = 0; k < 3; k++) { g->drawRect(30 + k * 45 + i, 70, 30, 30, kColorBlack); g->drawEllipse(30 + k * 45 + i, 140, 40, 40, 1, 0, 0, kColorBlack); g->drawEllipse(33 + k * 45 + i, 143, 34, 34, 1, 0, 0, kColorBlack); } g->drawLine(0, 200, 400, 200, 1, kColorBlack); g->drawText("P. Nuova", 8, kASCIIEncoding, 230, 30); g->drawText("288m P. Susa", 12, kASCIIEncoding, 230, 54); g->fillRect(230, 170, 70, 9, kColorBlack); }
+static void scene_page(int i) { g->clear(kColorWhite); static const char* T[] = { "Train to Somewhere", "A minister is asking for a stop", "Turn the crank to go faster", "But not too fast, or it blows up", "Press A to start" }; for (int k = 0; k < 5; k++) g->drawText(T[k], strlen(T[k]), kASCIIEncoding, 40, 30 + k * 24); g->drawRect(20, 20, 360, 200, kColorBlack); }
+static LCDBitmap *ship, *rock, *small, *floor_; static void scene_tiles(int i) { g->tileBitmap(floor_, 0, 0, 400, 240, 0); for (int k = 0; k < 12; k++) g->drawBitmap(rock, 7 + k * 31, 20 + k * 13 % 150, 0); for (int k = 0; k < 20; k++) g->drawBitmap(small, k * 19 + 2, 200 - k * 37 % 160, k & 1); g->drawBitmap(ship, 170 + i, 100, 0); g->drawText("SCORE 001250", 12, kASCIIEncoding, 5, 5); }
+static void scene_mixed(int i) { g->clear(kColorBlack); g->setDrawMode(kDrawModeFillWhite); g->drawText("Level 3", 7, kASCIIEncoding, 5, 5); g->drawText("x 12", 4, kASCIIEncoding, 350, 5); g->setDrawMode(0); g->fillEllipse(150, 60, 90, 90, 0, 0, kColorWhite); g->drawRotatedBitmap(rock, 195, 105, 20 + i, .5f, .5f, 1, 1); for (int k = 0; k < 8; k++) g->fillTriangle(k * 50, 239, k * 50 + 25, 190 + k * 5 % 20, k * 50 + 50, 239, kColorWhite); for (int k = 0; k < 25; k++) g->fillRect(k * 67 % 390, k * 41 % 180 + 20, 3, 3, kColorWhite); }
+static void scene_sprites(int i) { for (int k = 0; k < 6; k++) sp->moveBy(all[k * 3], i & 1 ? 3 : -3, i & 1 ? 2 : -2); g->pushContext(ship); g->clear(kColorClear); g->drawText("00042", 5, kASCIIEncoding, 2, 2); g->popContext(); sp->updateAndDrawSprites(); }
+static void scenes(void) {
+    ship = made(60, 40, 1); rock = made(28, 28, 1); small = made(12, 10, 1); floor_ = made(32, 32, 0); g->setFont(font);
+    R("scene_shapes", 4, scene_shapes(i)); R("scene_page", 4, scene_page(i)); R("scene_tiles", 2, scene_tiles(i)); R("scene_mixed", 3, scene_mixed(i)); n_all = 0; more(18); R("scene_sprites", 4, scene_sprites(i)); sp->removeAllSprites();
+}
 static int update(void* u) {
-    static int k; if (k > 9) return 1; g->clear(kColorWhite); switch (k++) { case 0: shapes(); break; case 1: bitmaps(); break; case 2: texts(); break; case 3: sprites(); break; case 9: pd->system->logToConsole("all done"); break; default: sounds(k - 5); }
-    g->setDrawOffset(0, 0); g->clear(kColorWhite); g->fillRect(0, 110, 40 * k, 20, kColorBlack); return 1; // a bar that grows
+    static int k; if (k > 16) return 1; g->clear(kColorWhite); switch (k++) { case 0: shapes(); break; case 1: bitmaps(); break; case 2: texts(); break; case 3: sprites(); break; case 4: case 5: case 6: case 7: case 8: sounds(k - 5); break; case 9: scenes(); break; case 10: again(); fine_fills(); break; case 11: fine_bitmaps(0); break; case 12: fine_bitmaps(1); break; case 13: fine_texts(); break; case 14: fine_sprites(); break; case 16: pd->system->logToConsole("all done"); break; }
+    g->setDrawOffset(0, 0); g->clear(kColorWhite); g->fillRect(0, 110, 24 * k, 20, kColorBlack); return 1; // a bar that grows
 }
 int eventHandler(PlaydateAPI* p, PDSystemEvent event, uint32_t arg) {
     if (event != kEventInit) return 0; pd = p; g = p->graphics; sp = p->sprite; const char* err; pd->system->setAutoLockDisabled(1); pd->display->setRefreshRate(30);

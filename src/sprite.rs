@@ -17,7 +17,7 @@ impl Sprite {
 }
 /// What `run()` keeps for all of them. `dirty`: where on the screen something changed since they were drawn. That counts from the first sprite on.
 #[derive(Default)]
-pub struct Sprites { all: std::collections::BTreeMap<u32, Sprite>, order: Vec<u32>, dirty: Vec<Box4>, always: bool, painting: bool, used: bool, pub ground: Option<u32> }
+pub struct Sprites { all: std::collections::BTreeMap<u32, Sprite>, order: Vec<u32>, dirty: Vec<Box4>, always: bool, pub painting: bool, pub used: bool, pub ground: Option<u32> }
 
 fn whole() -> Box4 { (0, 0, SCREEN.w, SCREEN.h) }
 fn empty(b: Box4) -> bool { b.0 >= b.2 || b.1 >= b.3 }
@@ -45,16 +45,16 @@ fn add(p: u32) { let Some(s) = run().sprites.all.get_mut(&p) else { return }; if
 fn remove(p: u32) { mark(p); let s = &mut run().sprites; if let Some(q) = s.all.get_mut(&p) { q.here = false } s.order.retain(|q| *q != p) }
 
 fn draw() {
-    let r = run(); if !r.sprites.used || r.sprites.dirty.is_empty() && !r.sprites.always { let n = r.sprites.order.len() as u64; r.cost(500 + n * (50 + (n.saturating_sub(32) * 17).min(540))); return }
+    let r = run(); if !r.sprites.used || r.sprites.dirty.is_empty() && !r.sprites.always { let n = r.sprites.order.len() as u64; r.cost(550 + n * (71 + n.saturating_sub(24).min(16) * 38)); return }
     let areas = if r.sprites.always { r.sprites.dirty.clear(); vec![whole()] } else { std::mem::take(&mut r.sprites.dirty) };
-    let list = r.sprites.order.clone(); r.sprites.painting = true; let ground = r.sprites.ground.unwrap_or(1); let n = list.len() as u64; let far = n.saturating_sub(32); r.cost(500 + n * (50 + (far * 17).min(540)));
+    let list = r.sprites.order.clone(); r.sprites.painting = true; let ground = r.sprites.ground.unwrap_or(1); let n = list.len() as u64; let far = n.saturating_sub(20).min(28); r.cost(440 + 1370 * far);
     for area in areas {
         let r = run(); if ground != 2 { Pen { to: SCREEN, clip: area, stencil: None }.rect(area.0, area.1, area.2 - area.0, area.3 - area.1, ground); r.flat(area) }
-        // Every sprite is looked at for every place that changed. With more than 32 of them they no longer fit in the cache.
-        run().cost(4000 + n * (350 + (far * 19).min(595)));
+        // Every sprite is looked at for every place that changed. With more than 20 of them they no longer all fit in the cache.
+        run().cost(4400 + n * 140 + 1050 * far);
         for &p in &list {
             let r = run(); let Some(s) = r.sprites.all.get(&p).filter(|s| s.visible).cloned() else { continue }; let part = meet(spot(&s), area); if empty(part) { continue }
-            let (b, o) = (s.bounds(), off(&s)); let old = *r.set(); let depth = r.sets.len(); r.sets.push(Set { to: 0, off: o, clip: Some(part), mode: s.mode, stencil: s.stencil, tile: s.tile, ..old }); r.cost(300);
+            let (b, o) = (s.bounds(), off(&s)); let old = *r.set(); let depth = r.sets.len(); r.sets.push(Set { to: 0, off: o, clip: Some(part), mode: s.mode, stencil: s.stencil, tile: s.tile, ..old });
             if let Some(i) = Bits::of(s.image) { r.draw_bitmap(i, b.x as i32, b.y as i32, None, s.flip) }
             // The part comes with the offset added instead of taken away. The Simulator does it like this.
             else if s.paint != 0 { let q = Rect { x: (part.0 + o.0) as f32, y: (part.1 + o.1) as f32, w: (part.2 - part.0) as f32, h: (part.3 - part.1) as f32 }; guest(s.paint, [p, 0, 0, 0], &[b.x, b.y, b.w, b.h, q.x, q.y, q.w, q.h]); }
@@ -93,14 +93,14 @@ fn detect(a: Rect, b: Rect, to: (f32, f32)) -> Option<Hit> {
 fn near(area: Rect) -> Vec<u32> {
     let cell = |v: f32| (v / 64.).floor() as i64; let mut o: Vec<_> = run().sprites.all.iter().filter(|(_, s)| s.solid()).filter_map(|(p, s)| {
         let b = s.body(); let (l, t) = (cell(b.x).max(cell(area.x)), cell(b.y).max(cell(area.y))); if b.x >= area.x + area.w && area.w > 0. || b.y >= area.y + area.h && area.h > 0. || b.x + b.w <= area.x || b.y + b.h <= area.y || b.x > area.x + area.w || b.y > area.y + area.h { return None } Some((t, l, *p)) }).collect();
-    o.sort(); run().cost(1900 + 150 * o.len() as u64); o.into_iter().map(|v| v.2).collect()
+    o.sort(); run().cost(2500 + 150 * o.len() as u64); o.into_iter().map(|v| v.2).collect()
 }
 /// Everything in the way, nearest first. The program is asked what to do about each one before it is known whether they meet.
 fn project(p: u32, a: Rect, to: (f32, f32), seen: &[u32]) -> Vec<Hit> {
     let area = Rect { x: a.x.min(to.0), y: a.y.min(to.1), w: (a.x - to.0).abs() + a.w, h: (a.y - to.1).abs() + a.h }; let mut o = vec![];
     for q in near(area) {
         if q == p || seen.contains(&q) { continue } let Some(f) = run().sprites.all.get(&p).map(|s| s.answer) else { break };
-        let kind = if f != 0 { guest(f, [p, q, 0, 0], &[]) & 255 } else { 1 }; let Some(b) = run().sprites.all.get(&q).map(|s| s.body()) else { continue }; run().cost(8500);
+        let kind = if f != 0 { guest(f, [p, q, 0, 0], &[]) & 255 } else { 1 }; let Some(b) = run().sprites.all.get(&q).map(|s| s.body()) else { continue }; run().cost(6800);
         if let Some(h) = detect(a, b, to) { o.push(Hit { other: q, kind, ..h }) }
     }
     let far = |h: &Hit| { let (a, b) = (h.from, h.at); let (x, y) = (a.x - b.x + (a.w - b.w) / 2., a.y - b.y + (a.h - b.h) / 2.); x * x + y * y };

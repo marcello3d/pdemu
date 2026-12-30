@@ -12,7 +12,7 @@ A Playdate emulator for the browser. Drop in a game written in C or Rust: its AR
 
 ## How exact it is
 
-`bench/` is a small Playdate program with about 260 speed tests. The costs come from running it on a real Playdate (rev A). `bench/real.txt` has its numbers. Whole games took 1.35 times as long as the single costs add up to, so the website multiplies by that. With it, two versions of one 3D game came out right on average, and single places in it within about 10%. No other game has been measured, and no rev B. `bench/system` does the same for the system's drawing, text, sprites and sound: about 150 tests, most of them within 30%. Reading files is a rough guess, apart from opening them, and no game that draws with the system has been compared as a whole.
+`bench/` is a small Playdate program with about 260 speed tests. The costs come from running it on a real Playdate (rev A). `bench/real.txt` has its numbers. Whole games took 1.35 times as long as the single costs add up to, so the website multiplies by that. With it, two versions of one 3D game came out right on average, and single places in it within about 10%. No other game has been measured, and no rev B. `bench/system` does the same for the system's drawing, text, sprites and sound, with about 700 tests; these times are not multiplied. A real Playdate differs from itself by 3 to 14% from one run to the next. Half of the tests come out within 9%, three in four within 22%. Five pictures drawn the way games draw them were kept out of the fitting: four are within 6%, the one with sprites is 18% too fast. Text gets slower on a real Playdate once a program has asked for the bitmaps of its letters; the emulator leaves that out. Reading files is a rough guess, apart from opening them, and no whole game that draws with the system has been compared.
 
 ## What does not work
 
@@ -29,7 +29,7 @@ It needs Rust with the target `wasm32-unknown-unknown`.
 python3 -m http.server -d site
 ```
 
-Checks, with node: `tests/draw/compare.mjs` draws bitmaps, text, shapes and sprites and compares them with what Panic's Simulator drew (`tests/draw/build.sh` builds it and needs the SDK, `record.sh` asks the Simulator again). `tests/draw/sound.mjs` compares sounds with what was packed. `any.mjs GAME.pdx` runs a game for a while and says what is missing. `same.mjs` compares every picture with `reference/cpu.c`, a separate, simple emulator in C. The speed tests need the Playdate SDK: `bench/build.sh`, then `bench/run.sh` or `bench/run.sh system` with a Playdate plugged in, and `bench/emulate.mjs` for the emulator's side.
+Checks, with node: `tests/draw/compare.mjs` draws bitmaps, text, shapes and sprites and compares them with what Panic's Simulator drew (`tests/draw/build.sh` builds it and needs the SDK, `record.sh` asks the Simulator again). `tests/draw/sound.mjs` compares sounds with what was packed. `any.mjs GAME.pdx` runs a game for a while and says what is missing. `same.mjs` compares every picture with `reference/cpu.c`, a separate, simple emulator in C. The speed tests need the Playdate SDK: `bench/build.sh`, then `bench/run.sh` or `bench/run.sh system` with a Playdate plugged in, and `bench/emulate.mjs` for the emulator's side. `bench/system/score.py` says how far apart the two are.
 
 The sample game on the website, Coconut Island, is not part of this repository. The other, [Train to Ciampino](https://github.com/pomettini/ggj-2024) (`site/train`), is by Giorgio Pomettini, under the [MIT license](site/train/LICENSE).
 
