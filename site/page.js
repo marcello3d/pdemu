@@ -7,16 +7,16 @@ let now, held = 0, angle = 0, docked = true, running = false, paused = false, au
 // ---- What games save stays in this browser.
 const db = new Promise((a, b) => { const r = indexedDB.open('playdate-emulator', 1); r.onupgradeneeded = () => r.result.createObjectStore('saved'); r.onsuccess = () => a(r.result); r.onerror = () => b(r.error); });
 const store = async (mode, f) => { try { const s = (await db).transaction('saved', mode).objectStore('saved'); return await new Promise((a, b) => { const r = f(s); r.onsuccess = () => a(r.result); r.onerror = () => b(r.error); }); } catch { return undefined; } };
-function note(head, why) { $('drop').hidden = false; $('drop').style.display = ''; $('head').textContent = head; $('why').textContent = why; }
+function note(head, why, busy) { $('load2').hidden = !!busy; $('drop').hidden = false; $('drop').style.display = ''; $('head').textContent = head; $('why').textContent = why; }
 async function play(g) {
   now = g; running = false; paused = false; $('pause').textContent = 'pause'; times = []; sums = null; lacks = []; menuWas = ''; $('menu').replaceChildren(); $('says').textContent = ''; $('facts').textContent = 'loading ' + g.name; $('lack').hidden = true;
-  document.title = g.name + ' - pdemu'; note('Translating…', g.name + ' is being turned into WebAssembly.');
+  document.title = g.name + ' - pdemu'; note('Translating…', g.name + ' is being turned into WebAssembly.', true); $('load').textContent = 'load other…'; $('load2').textContent = 'Load another…';
   worker.postMessage({ kind: 'load', files: g.files, kept: await store('readonly', s => s.get(g.id)) || {}, pace: PACE });
 }
 const take = async p => { try { sound(); await play(await p); } catch (e) { note('This does not work', e.message); } };
 worker.onerror = e => note('This does not work', e.message || 'The emulator could not start.');
 worker.onmessage = ({ data: m }) => {
-  if (m.kind === 'ready') { $('facts').textContent = `${now.name}: ${(m.bytes / 1024).toFixed(0)} KB of ARM code -> ${(m.made / 1048576).toFixed(1)} MB of WebAssembly\n${m.functions.toLocaleString('en')} functions translated in ${(m.translated / 1000).toFixed(2)} s, compiled in ${(m.compiled / 1000).toFixed(2)} s`; note('Starting…', now.name); }
+  if (m.kind === 'ready') { $('facts').textContent = `${now.name}: ${(m.bytes / 1024).toFixed(0)} KB of ARM code -> ${(m.made / 1048576).toFixed(1)} MB of WebAssembly\n${m.functions.toLocaleString('en')} functions translated in ${(m.translated / 1000).toFixed(2)} s, compiled in ${(m.compiled / 1000).toFixed(2)} s`; note('Starting…', now.name, true); }
   else if (m.kind === 'begun') { $('drop').style.display = 'none'; running = true; $('pause').disabled = false; }
   else if (m.kind === 'says') { if (m.text.startsWith('? ')) { lacks.push(m.text.slice(2)); $('lack').hidden = false; $('lack').textContent = 'not supported yet: ' + lacks.join(' '); } else { const p = $('says'); p.textContent = (p.textContent + m.text + '\n').slice(-6000); p.scrollTop = 1e9; } }
   else if (m.kind === 'stopped') { running = false; $('pause').disabled = true; note('The game stopped', m.why); }
@@ -69,15 +69,23 @@ document.querySelectorAll('[data-k]').forEach(b => { b.onpointerdown = e => { b.
 $('crank').onpointerdown = e => { $('crank').setPointerCapture(e.pointerId); $('crank').onpointermove(e); };
 $('crank').onpointermove = e => { if (!e.buttons) return; const r = $('crank').getBoundingClientRect(); turn(Math.atan2(e.clientX - r.x - r.width / 2, r.y + r.height / 2 - e.clientY) * 180 / Math.PI, false); };
 // ---- Opening things
-$('open').onclick = () => $('file').click(); $('folder').onclick = () => $('dir').click(); $('file').onchange = $('dir').onchange = e => { if (e.target.files.length) take(gather([...e.target.files])); e.target.value = ''; };
+$('open').onclick = () => { $('games').hidePopover(); $('file').click(); }; $('folder').onclick = () => { $('games').hidePopover(); $('dir').click(); }; $('file').onchange = $('dir').onchange = e => { if (e.target.files.length) take(gather([...e.target.files])); e.target.value = ''; };
 addEventListener('dragover', e => { e.preventDefault(); $('device').classList.add('over'); }); addEventListener('dragleave', e => { if (!e.relatedTarget) $('device').classList.remove('over'); });
 addEventListener('drop', e => { e.preventDefault(); $('device').classList.remove('over'); const l = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean); take(gather([...e.dataTransfer.files], l)); });
 $('real').onchange = e => worker.postMessage({ kind: 'real', on: e.target.checked }); $('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'go on' : 'pause'; worker.postMessage({ kind: 'pause', on: paused }); };
 document.addEventListener('visibilitychange', () => { if (running && !paused) worker.postMessage({ kind: 'pause', on: document.hidden }); });
-// Games that lie beside this page. Each has a button above and, before anything runs, one on the screen.
+// Games that lie beside this page. They are in the menu if they are there.
 const HERE = { coconut: ['pdex.bin', 'pdxinfo', 'world.bin'], train: ['pdex.bin', 'pdxinfo'] };
 for (const [dir, names] of Object.entries(HERE)) {
-  const get = n => fetch(`${dir}/${n}`), both = document.querySelectorAll(`[data-game=${dir}]`);
-  get('pdxinfo').then(r => { if (r.ok) both.forEach(b => { b.hidden = false; }); }).catch(() => {});
-  both.forEach(b => { b.onclick = () => { b.blur(); $('free').hidden = true; take(Promise.all(names.map(async n => { const r = await get(n); if (!r.ok) throw new Error('The game could not be loaded.'); return [n, new Uint8Array(await r.arrayBuffer())]; })).then(l => sort(Object.fromEntries(l)))); }; });
+  const get = n => fetch(`${dir}/${n}`), b = document.querySelector(`[data-game=${dir}]`);
+  get('pdxinfo').then(r => { if (r.ok) b.hidden = false; }).catch(() => {});
+  b.onclick = () => { $('games').hidePopover(); take(Promise.all(names.map(async n => { const r = await get(n); if (!r.ok) throw new Error('The game could not be loaded.'); return [n, new Uint8Array(await r.arrayBuffer())]; })).then(l => sort(Object.fromEntries(l)))); };
 }
+// ---- The menu to load them from opens under its button, or above where there is no room.
+const choices = () => [...$('games').children].filter(b => b.offsetParent || b.getClientRects().length);
+for (const b of [$('load'), $('load2')]) b.onclick = () => {
+  const m = $('games'); m.showPopover(); const r = b.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight, under = r.bottom + 6;
+  m.style.left = Math.max(8, Math.min(b.id === 'load' ? r.left : r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px'; m.style.top = Math.max(8, under + h > innerHeight - 8 ? r.top - h - 6 : under) + 'px'; choices()[0]?.focus({ focusVisible: false });
+};
+$('games').onkeydown = e => { const l = choices(), d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { l[(l.indexOf(document.activeElement) + d + l.length) % l.length].focus(); e.preventDefault(); } e.stopPropagation(); };
+addEventListener('scroll', () => $('games').hidePopover()); addEventListener('resize', () => $('games').hidePopover());
