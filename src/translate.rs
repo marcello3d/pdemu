@@ -424,7 +424,7 @@ fn nexts(b: &Block) -> Vec<u32> {
 #[derive(Clone, Copy, PartialEq)] enum Around { Loop(usize), Behind(usize), Other }
 struct F<'a> {
     w: W, b: Vec<Block>, at: HashMap<u32, usize>, kids: Vec<Vec<usize>>, merge: Vec<bool>, head: Vec<bool>, around: Vec<Around>, live_in: Vec<u64>, dirty_in: Vec<u64>, facts: Vec<Vec<(u64, u64)>>, line_known: Vec<bool>, enters: Vec<Pipe>,
-    index: &'a HashMap<u32, u32>, odd: &'a HashMap<u32, u64>, tells: bool, guesses: &'a mut u32, costs: &'a mut Vec<u8>, base: u32, flat: bool,
+    index: &'a HashMap<u32, u32>, odd: &'a HashMap<u32, u64>, tells: bool, twice: bool, guesses: &'a mut u32, costs: &'a mut Vec<u8>, base: u32, flat: bool,
 }
 /// Is the last instruction the one that leaves the block?
 fn ends(b: &Block) -> bool { !b.ins.is_empty() && !matches!(b.end, End::Fall(_) | End::Trap) }
@@ -438,6 +438,8 @@ impl F<'_> {
     /// What a call may change: more than usual if it goes to a piece of code that several functions share, see `odd`.
     fn lost(&self, i: &Ins) -> u64 { LOST | if i.o.k == K::Bl { self.odd.get(&i.o.imm).copied().unwrap_or(0) & REGS } else { 0 } }
     fn tell_flags(&mut self) { if self.tells { for (k, v) in [NZ, CF, VF].into_iter().enumerate() { self.w.c(COSTS_END).get(v).load(0x36, 48 + 4 * k as u32); } } }
+    /// Whether this return also ends the function that called this one.
+    fn tell_twice(&mut self, yes: bool) { if self.twice { self.w.c(COSTS_END).c(yes as u32).load(0x36, 144); } }
     /// What an instruction that leaves the function does besides; where it goes is left in T3 if it is not back.
     fn leave_op(&mut self, b: &Block) {
         let i = *b.ins.last().unwrap(); let o = i.o; let w = &mut self.w;
@@ -500,6 +502,7 @@ impl F<'_> {
         self.store(dirty);
         if i.o.k == K::Bl { self.w.cost(1); match self.index.get(&i.o.imm) { Some(&f) => { self.w.cy().b(&[0x10]).u(f).set_cy(); } None => { self.w.c(i.o.imm); self.indirect(); self.w.set_cy(); } } }
         else { self.w.cost(3); self.w.reg(i.o.m, i.p); self.indirect(); self.w.set_cy(); }
+        if i.o.k == K::Bl && self.odd.get(&i.o.imm).is_some_and(|o| o & TWICE != 0) { self.w.c(COSTS_END).load(0x28, 144).b(&[0x04, 0x40]); self.tell_twice(false); self.w.cy().b(&[0x0f, 0x0b]); }
         self.fetch_from(live & self.lost(i));
         if i.o.k == K::Bl && self.odd.get(&i.o.imm).is_some_and(|o| o >> NZ & 1 == 1) { for (k, v) in [NZ, CF, VF].into_iter().enumerate() { self.w.c(COSTS_END).load(0x28, 48 + 4 * k as u32).set(v); } }
     }
@@ -516,7 +519,8 @@ impl F<'_> {
         self.w.cmp = Cmp::No; self.w.fcmp = false; let mut open = 14; let mut known = (Cmp::No, false);
         let mut pipe = self.enters[k]; self.run_cost(k, 0, &mut pipe);
         for q in 0..n {
-            let i = b.ins[q]; let (a, z) = (i.p >> 5, (i.p + i.o.len - 1) >> 5); let close = i.when != open || a != line || z != line;
+            let i = b.ins[q]; let (a, z) = (i.p >> 5, (i.p + i.o.len - 1) >> 5); let told = q > 0 && { let o = &b.ins[q - 1].o; o.writes >> NZ & 1 == 1 || o.s == 1 && matches!(o.k, K::Dpi | K::Dpr | K::Shr | K::Mul) }; // then the condition has to be asked again
+            let close = i.when != open || told || a != line || z != line;
             if open != 14 && close { self.w.b(&[0x0b]); if (self.w.cmp, self.w.fcmp) != known { self.w.cmp = Cmp::No; self.w.fcmp = false } open = 14 }
             for x in [a, z] { if x != line {
                 line = x; let mut e = i.p.max(x << 5); let s = e; for j in &b.ins[q..] { if j.p >> 5 > x { break } e = (j.p + j.o.len).min((x + 1) << 5); if is_call(j.o.k) { break } }
@@ -560,9 +564,9 @@ impl F<'_> {
                     } else { self.w.get(T3).b(&[0x0e]).u(all.len() as u32 - 1); for t in &all { let d = self.label(k, self.at[t]); self.w.u(d); } }
                 }
             }
-            End::Return => { self.leave_op(&b); self.store(dirty); self.tell_flags(); self.w.cy().b(&[0x0f]); }
-            End::Away => { self.leave_op(&b); self.store(dirty); self.tell_flags(); self.w.get(T3); self.indirect(); self.w.b(&[0x0f]); }
-            End::Tail(t) => { self.store(dirty); match self.index.get(t) { Some(&f) => { self.w.cy().b(&[0x10]).u(f); } None => { self.w.c(*t); self.indirect(); } } self.w.b(&[0x0f]); }
+            End::Return => { self.leave_op(&b); self.store(dirty); self.tell_flags(); let l = b.ins.last().unwrap().o; self.tell_twice(l.k == K::Ld || l.k == K::Ldm && l.n == 13); self.w.cy().b(&[0x0f]); }
+            End::Away => { self.leave_op(&b); self.store(dirty); self.tell_flags(); self.tell_twice(false); self.w.get(T3); self.indirect(); self.w.b(&[0x0f]); }
+            End::Tail(t) => { self.store(dirty); self.tell_twice(false); match self.index.get(t) { Some(&f) => { self.w.cy().b(&[0x10]).u(f); } None => { self.w.c(*t); self.indirect(); } } self.w.b(&[0x0f]); }
             End::Trap => { self.w.b(&[0x00]); }
         }
         if b.maybe != 14 { self.around.pop(); self.w.b(&[0x0b]); self.to(k, after(&b), &pipe) }
@@ -601,7 +605,7 @@ fn function(entry: u32, body: Body, index: &HashMap<u32, u32>, odd: &HashMap<u32
     let mut deep = vec![0; n]; for k in 1..n { deep[k] = deep[up[k]] + 1; if deep[k] > 300 { flat = true } }
     // A block that only follows another on the same line does not have to look for that line again.
     let line_known = (0..n).map(|k| k > 0 && !from[k].is_empty() && from[k].iter().all(|&q| b[q].ins.last().is_some_and(|i| (i.p + i.o.len - 1) >> 5 == b[k].at >> 5 && !is_call(i.o.k)))).collect();
-    let mut f = F { w: W::new(), b, at, kids, merge, head, around: vec![], live_in: vec![], dirty_in: vec![], facts: vec![], line_known, enters: vec![CLEAN; n], index, odd, tells: odd.get(&entry).is_some_and(|o| o >> NZ & 1 == 1), guesses, costs, base, flat };
+    let mut f = F { w: W::new(), b, at, kids, merge, head, around: vec![], live_in: vec![], dirty_in: vec![], facts: vec![], line_known, enters: vec![CLEAN; n], index, odd, tells: odd.get(&entry).is_some_and(|o| o >> NZ & 1 == 1), twice: odd.get(&entry).is_some_and(|o| o & TWICE != 0), guesses, costs, base, flat };
     // How the instructions before a block leave things, if there is only one way to come there.
     for k in 1..n { if let [q] = from[k][..] { if q < k {
         let mut p = f.enters[q]; let (mut at, len) = (0, f.b[q].ins.len()); loop { at = f.run_cost(q, at, &mut p).1; if at >= len { break } p = CLEAN }
@@ -621,12 +625,14 @@ fn function(entry: u32, body: Body, index: &HashMap<u32, u32>, odd: &HashMap<u32
 
 // ---- The whole module.
 pub struct Made { pub wasm: Vec<u8>, pub costs: Vec<u8>, pub functions: usize, pub code: usize, pub list: Vec<u32>, pub odd: HashMap<u32, u64> }
+/// A piece that takes the return address of its caller from the stack, and so ends the caller too: the compiler's own multiplication has one.
+const TWICE: u64 = 1 << 14;
 /// Compilers that want small programs move what several functions have in common into a piece of its own, and call it. Such a piece does not keep to the
 /// rules: it may change r4 to r11, s16 to s31 and the stack pointer, and leave flags behind. This finds for each function what it changes against the rules;
 /// the bit of `NZ` says that somebody asks for its flags. Naming too much is no mistake, it only means to look again at what did not change.
 fn odd(bodies: &BTreeMap<u32, Body>, old: &HashMap<u32, u64>) -> HashMap<u32, u64> {
     const KEPT: u64 = 0xffff_0000_0000_1ff0; const SP: u64 = 1 << 13; const TOLD: u64 = 1 << NZ;
-    let mut odd = old.clone(); let mut asked: HashSet<u32> = HashSet::new(); let mut leads: Vec<(u32, u32, u64, bool)> = vec![];
+    let mut odd = old.clone(); let mut asked: HashSet<u32> = HashSet::new(); let mut own: HashSet<u32> = HashSet::new(); let mut leads: Vec<(u32, u32, u64, bool)> = vec![];
     for (&e, b) in bodies {
         let (mut writes, mut pushed, mut popped, mut down, mut up) = (0, 0, 0, false, false);
         for i in b.blocks.values().flat_map(|b| &b.ins) {
@@ -636,7 +642,8 @@ fn odd(bodies: &BTreeMap<u32, Body>, old: &HashMap<u32, u64>) -> HashMap<u32, u6
                 K::Dpi if stack && o.a == 13 => down = true, K::Dpi if stack && o.a == 8 => up = true, _ if o.writes & SP != 0 => { down = true; up = true } _ => {}
             }
         }
-        let clean = pushed & popped & KEPT; odd.insert(e, writes & !clean | if down != up { SP } else { 0 });
+        let clean = pushed & popped & KEPT; let ends = b.blocks.values().filter_map(|b| b.ins.last()).any(|i| i.o.n == 13 && (i.o.k == K::Ldm && i.o.imm >> 15 & 1 == 1 || i.o.k == K::Ld && i.o.d == 15)); if pushed & TWICE != 0 { own.insert(e); }
+        odd.insert(e, writes & !clean | if down != up { SP } else { 0 } | if ends && pushed & TWICE == 0 { TWICE } else { 0 });
         for b in b.blocks.values() {
             if let End::Tail(t) = b.end { leads.push((e, t, !clean, true)) }
             for (q, i) in b.ins.iter().enumerate() { if i.o.k == K::Bl {
@@ -649,7 +656,7 @@ fn odd(bodies: &BTreeMap<u32, Body>, old: &HashMap<u32, u64>) -> HashMap<u32, u6
     loop {
         let mut again = false;
         for &(e, t, not, tail) in &leads {
-            let o = odd.get(&t).copied().unwrap_or(0) & !TOLD & not; let v = odd.get_mut(&e).unwrap(); if o & !*v != 0 { *v |= o; again = true }
+            let o = odd.get(&t).copied().unwrap_or(0) & !TOLD & if tail && !own.contains(&e) { !0 } else { !TWICE } & (not | TWICE); let v = odd.get_mut(&e).unwrap(); if o & !*v != 0 { *v |= o; again = true }
             if tail && *v & TOLD != 0 { if let Some(w) = odd.get_mut(&t) { if *w & TOLD == 0 { *w |= TOLD; again = true } } }
         }
         if !again { return odd }
@@ -708,14 +715,15 @@ fn reads() -> Vec<u8> {
     g(&mut w, 0); g(&mut w, 2); w.b(&[0x10]).u(MISS_D).b(&[0x21, 2, 0x0b]); g(&mut w, 0); w.c(1).b(&[0x6a, 0x22, 0]); g(&mut w, 1); w.b(&[0x4d, 0x0d, 0, 0x0b]); g(&mut w, 2); w.b(&[0x0b]);
     let mut o = vec![0]; o.extend(w.o); o
 }
-/// From outside: (function, a, b, c, d) gives the cycles; what it returned goes to the first word of `COSTS_END`. All registers are as before afterwards.
+/// From outside: (function, a, b, c, d) gives the cycles; what it returned goes to the first word of `COSTS_END`, or as a float to 128 behind it. Two more arguments come from 136 behind it and go to the stack. All registers are as before afterwards.
 fn enter_() -> Vec<u8> {
     let mut o = vec![2, 16, 0x7f, 32, 0x7d]; let mut w = W::new(); let l = |g: u32| 5 + g;
     for g in 0..GLOBALS { w.global(false, g).b(&[0x21]).u(l(g)); }
     for r in 0..4 { w.b(&[0x20]).u(r + 1).global(true, r); } for i in 0..8 { w.c(COSTS_END).load(0x2a, 96 + 4 * i).global(true, 16 + i); }
+    w.global(false, 13).c(8).b(&[0x6b]).global(true, 13); for i in 0..2 { w.global(false, 13).c(COSTS_END).load(0x28, 136 + 4 * i).load(0x36, 4 * i); }
     w.b(&[0x20, 0]).c(AT).b(&[0x6b]).c(1).b(&[0x76, 0x25, 0, 0xd1, 0x04, 0x40, 0x20, 0]).c(0).b(&[0x10]).u(ABSENT).b(&[0x1a, 0x0b]); // nobody saw it before
     w.c(0).b(&[0x20, 0]).c(AT).b(&[0x6b]).c(1).b(&[0x76, 0x11, 0, 0, 0x21]).u(5 + 14);
-    w.c(COSTS_END).global(false, 0).load(0x36, 0); for g in 0..GLOBALS { if g != 14 { w.b(&[0x20]).u(l(g)).global(true, g); } } w.b(&[0x20]).u(5 + 14).b(&[0x0b]); o.extend(w.o); o
+    w.c(COSTS_END).global(false, 0).load(0x36, 0).c(COSTS_END).global(false, 16).load(0x38, 128); for g in 0..GLOBALS { if g != 14 { w.b(&[0x20]).u(l(g)).global(true, g); } } w.b(&[0x20]).u(5 + 14).b(&[0x0b]); o.extend(w.o); o
 }
 /// One of the functions of the system: `host` does it, and its results lie behind `COSTS_END`.
 fn system(k: u32) -> Vec<u8> {

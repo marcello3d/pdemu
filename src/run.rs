@@ -17,7 +17,7 @@ pub struct Run {
     total: u64, system: u64, /* the part of it that the system took: that was measured as it is, so it is not multiplied by `pace` */ rest: f64, // cycles so far, and microseconds spent waiting for the next picture
     dice: u32, free_at: u64, mark: u64, owed: u64, last_word: u32,
     pub spent: [f64; 6], // cycles: waiting for code, data, writes; calls of the system; pictures; sound in all
-    zero: f64, heard: f64, sounding: bool, pub update: (u32, u32), serial: u32, sources: Vec<(u32, u32, bool)>,
+    zero: f64, heard: f64, sounding: bool, pub update: (u32, u32), serial: u32, pub studio: crate::synth::Studio,
     pub held: u32, pub down: u32, pub up: u32, pub crank: f32, pub crank_was: f32, pub docked: bool, pub strict: bool, pub even: f64, pub pace: f64, pub rate: f64, missing: HashSet<u32>, pub sprites: crate::sprite::Sprites, pub sounds: crate::sound::Sounds, asked: bool, pub view: crate::system::View, shaken: Vec<u8>, pub maps: BTreeMap<u32, crate::system::Map>, pub videos: BTreeMap<u32, crate::system::Video>, pub wrong: String, pub presses: (u32, u32), pub args: String, pub facts: u32, pub ends: u32, pub tilt: bool, pub quiet: bool, pub whole: f64, pub asap: bool, last: f64,
     pub kept: BTreeMap<String, Vec<u8>>, pub given: BTreeMap<String, Vec<u8>>, files: Vec<Option<File>>, pub changed: bool,
     pub sound: Vec<i16>, pub blocks: BTreeMap<u32, u32>, heap: u32, pub items: Vec<Item>, pub epoch: f64, pub frames: u32,
@@ -49,7 +49,7 @@ impl Run {
     /// Something the system does takes so many cycles.
     pub fn cost(&mut self, n: u64) { self.total += n; self.system += n; self.spent[3] += n as f64 }
     pub fn cycles(&self) -> f64 { self.total as f64 }
-    pub fn micros(&self) -> f64 { if self.even > 0. { return self.even } ((self.total - self.system) as f64 * self.pace + self.system as f64) / MHZ + self.rest }
+    pub fn micros(&self) -> f64 { if self.even > 0. { return self.even } if self.pace == 0. { return self.rest } ((self.total - self.system) as f64 * self.pace + self.system as f64) / MHZ + self.rest }
 }
 #[no_mangle] extern "C" fn miss_i(line: u32, words: u32, cy: i32) -> i32 {
     let r = run(); let w = r.roll() >> 7 & 1; poke(ITAG + (line & 63) * 8 + w * 4, line);
@@ -74,6 +74,8 @@ impl Run {
 }
 /// Calls a function of the program from within the system. It may call the system again, so what `run()` holds can be different afterwards.
 pub fn guest(f: u32, a: [u32; 4], floats: &[f32]) -> u32 { for (i, v) in floats.iter().enumerate() { poke(COSTS_END + 96 + 4 * i as u32, v.to_bits()) } let k = unsafe { enter(f, a[0], a[1], a[2], a[3]) }; run().total += k as u64; peek(COSTS_END) }
+/// The same with six arguments.
+pub fn guest_more(f: u32, a: [u32; 4], more: [u32; 2]) -> u32 { for i in 0..2 { poke(COSTS_END + 136 + 4 * i as u32, more[i]) } guest(f, a, &[]) }
 impl Run {
     fn call(&mut self, f: u32, a: u32, b: u32, c: u32, d: u32) -> u32 { let k = unsafe { enter(f, a, b, c, d) }; self.total += k as u64; peek(COSTS_END) }
     /// Puts the program into memory and translates it. `relocs`: where in it addresses stand.
@@ -106,7 +108,7 @@ impl Run {
     pub fn menu(&self) -> String { self.items.iter().enumerate().filter(|(_, i)| !i.gone).map(|(k, i)| format!("{k}\t{}\t{}\t{}\t{}\n", i.kind, i.value, i.title, i.options.join("\t"))).collect() }
     /// Everything the program has written: how long the name is, how long the file is, both.
     pub fn saved(&self) -> Vec<u8> { let mut o = vec![]; for (n, d) in &self.kept { o.extend((n.len() as u32).to_le_bytes()); o.extend((d.len() as u32).to_le_bytes()); o.extend(n.bytes()); o.extend(d) } o }
-    pub fn active(&self) -> bool { !self.sources.is_empty() || self.sounds.active() }
+    pub fn active(&self) -> bool { self.sounds.active() || self.studio.active() }
     /// The first sound after silence.
     pub fn sound_starts(&mut self) { if !self.strict { self.heard = self.micros() } }
     /// What is on the display: the picture, or the picture pushed aside, larger, turned around.
@@ -117,18 +119,16 @@ impl Run {
         if !self.active() || self.sounding { return } self.sounding = true; let now = self.micros(); let from = self.total; const STEP: f64 = 256e6 / 44100.;
         if now - self.heard > 2e6 { self.heard = now - 2e6 }
         while now - self.heard > STEP {
-            self.heard += STEP; let (l, r) = (HEAP + 0x20_0000, HEAP + 0x20_0400); let mut mix = [0i32; 512];
-            for k in 0..self.sources.len() { let (f, u, two) = self.sources[k]; bytes(l, 0x800).fill(0); if self.call(f, u, l, r, 256) == 0 { continue } for i in 0..256 { let v = |a: u32| unsafe { *((a + 2 * i as u32) as *const i16) } as i32; mix[2 * i] += v(l); mix[2 * i + 1] += v(if two { r } else { l }) } }
-            let k = self.sounds.mix(&mut mix); self.cost(k);
+            self.heard += STEP; let (mix, k) = crate::synth::block(((self.heard - STEP) * 0.0441) as u64); self.cost(k);
             if self.sound.len() < 88200 { self.sound.extend(mix.iter().map(|v| (*v).clamp(-32768, 32767) as i16)) }
         }
         self.sounding = false; self.spent[5] += (self.total - from) as f64;
     }
-    pub fn take(&mut self, n: u32) -> u32 { // room from the heap, 32 bytes at least
-        let n = (n + 31) & !31; let mut at = self.heap; for (a, l) in &self.blocks { if a - at >= n { break } at = a + l } if at + n > HEAP_END { return 0 } self.blocks.insert(at, n); at
+    pub fn take(&mut self, n: u32) -> u32 { // room from the heap, 32 bytes at least. In the word before it stands how long it is: the C library's calloc clears that much.
+        if n > HEAP_END - HEAP { return 0 } let size = (n + 3 & !3) + 4; let n = (n + 35) & !31; let mut at = self.heap; for (a, l) in &self.blocks { if a - at >= n { break } at = a + l } if at + n > HEAP_END { return 0 } self.blocks.insert(at, n); poke(at - 4, size); at
     }
     pub fn realloc(&mut self, p: u32, n: u32) -> u32 {
-        if n == 0 { if let Some(n) = self.blocks.remove(&p) { self.forget_glyphs(p, n) } return 0 } let old = if p == 0 { 0 } else { self.blocks.get(&p).copied().unwrap_or(0) }; if old >= n { return p }
+        if n == 0 { if let Some(n) = self.blocks.remove(&p) { self.forget_glyphs(p, n) } return 0 } let old = if p == 0 { 0 } else { self.blocks.get(&p).map_or(0, |l| l - 4) }; if old >= n { return p }
         let q = self.take(n); if q != 0 && p != 0 { unsafe { std::ptr::copy_nonoverlapping(p as *const u8, q as *mut u8, old as usize) } self.blocks.remove(&p); } q
     }
     /// What a loading function gives back. If it went wrong, the program can read why.
@@ -195,7 +195,7 @@ fn lacks(k: u32) { if run().missing.insert(k) { tell(&format!("? {}", crate::nam
         (2, 11) => v = r.files.get(a.wrapping_sub(1) as usize).and_then(|f| f.as_ref()).map_or(!0, |f| f.at as u32),
         (2, 12) => if let Some(Some(f)) = r.files.get_mut(a.wrapping_sub(1) as usize) { let base = match c { 0 => 0, 1 => f.at as i64, _ => f.data.len() as i64 }; f.at = (base + b as i32 as i64).max(0) as usize },
         (3, 41) => v = FRAME, (3, 45 | 46) => {} (4, 2) => { let q = f32::from_bits(peek(COSTS_END + 16)); r.asap = !(q > 0.); r.rate = if q > 0. { q.min(50.) as f64 } else { 50. } } 
-        (5, 14) => { r.sources.push((a, b, c != 0)); if r.sources.len() == 1 && !r.sounds.active() { r.sound_starts() } v = r.sources.len() as u32 }
+        (5, 14) => { let was = r.active(); v = crate::synth::add_caller(a, b, c != 0); if !was { r.sound_starts() } }
         (3, 1) => { let pen = r.pen(); if a == 2 && pen.to.mask == 0 { pen.touch((0, 0, pen.to.w, pen.to.h)) /* nothing to see, but the sprites are drawn again */ } else { crate::draw::Pen { clip: (0, 0, pen.to.w, pen.to.h), stencil: None, ..pen }.rect(0, 0, pen.to.w, pen.to.h, a) } r.cost(pen.to.h.clamp(0, 240) as u64 * (30 + pen.to.w.clamp(0, 400) as u64 / 32 * 6 + if a > 3 { 23 } else { 0 })) }
         (3, 3) => { let s = r.set(); s.stencil = a; s.tile = false } (3, 57) => { let s = r.set(); s.stencil = a; s.tile = b != 0 }
         (3, 4) => v = std::mem::replace(&mut r.set().mode, a), (3, 5) => { let o = (a as i32, b as i32); if r.set().off != o { let screen = r.set().to == 0; if screen { crate::sprite::moving() } let r = run(); r.set().off = o; if screen { crate::sprite::moving() } } } (3, 2) => r.sprites.ground = Some(a), (4, 7) => r.view.shake = (a as i32, b as i32),
@@ -234,6 +234,7 @@ fn lacks(k: u32) { if run().missing.insert(k) { tell(&format!("? {}", crate::nam
         (3, 42) => v = FRAME,
         (6, _) => match crate::sprite::call(e, &arg, &float) { Some((n, b)) => { v = n; if let Some(b) = b { f = Some(b.x); for (i, q) in [b.y, b.w, b.h].into_iter().enumerate() { poke(COSTS_END + 80 + 4 * i as u32, q.to_bits()) } } } None => lacks(k) },
         (11 | 12 | 13 | 19, _) => match crate::sound::call(t, e, &arg, &float) { Some((n, q)) => { v = n; f = q } None => lacks(k) },
+        (5 | 10 | 14..=18 | 20..=22 | 24 | 27..=32, _) => match crate::synth::call(t, e, &arg, &float) { Some((n, q)) => { v = n; f = q } None => lacks(k) },
         (8, _) => match crate::json::call(e, &arg, &float) { Some((n, q)) => { v = n; f = q } None => lacks(k) },
         (1..=4 | 23 | 25, _) => match crate::system::call(t, e, &arg, &float) { Some((n, q)) => { v = n; f = q } None => lacks(k) },
         _ => lacks(k),

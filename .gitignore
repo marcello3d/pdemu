@@ -21,3 +21,7 @@ bench/system/Source/fonts/
 bench/system/Source/sounds/
 bench/system/emulated.txt
 tests/draw/Source/videos/
+tests/sound/SoundTest.pdx/
+tests/sound/Source/pdex.*
+tests/sound/Source/sounds/
+tests/sound/Source/bach.mid

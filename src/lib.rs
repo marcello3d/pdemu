@@ -1,5 +1,5 @@
 //! Emulates a Playdate in a browser: page.js gives it a program, and it gives back pictures, sound and how long each picture took.
-mod decode; mod draw; mod inflate; mod json; mod layout; mod names; mod picture; mod run; mod sound; mod sprite; mod system; mod text; mod translate;
+mod decode; mod draw; mod inflate; mod json; mod layout; mod names; mod picture; mod run; mod sound; mod sprite; mod synth; mod system; mod text; mod translate;
 use run::run;
 static mut BOX: Vec<u8> = Vec::new();
 /// Room for something from outside; the next call takes it.
