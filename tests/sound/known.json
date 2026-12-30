@@ -33,5 +33,7 @@
   "loud lfo triangle": [37, "the turn comes up to three samples later"],
   "lfo waits": [33, "the turn comes up to three samples later"],
   "width by lfo": [36, "small differences at the edges"],
-  "sequence": [16, "the first note fades for longer than 5 ms in the Simulator"]
+  "sequence": [16, "the first note fades for longer than 5 ms in the Simulator"],
+  "mp3 jumps": [-4, "the Simulator first plays on what it has already read, up to half a second; here a jump happens at once"],
+  "file jumps": [-7, "the same"]
 }

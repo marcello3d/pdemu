@@ -11,7 +11,9 @@ const want = gunzipSync(readFileSync(here + 'simulator.gz')), n = want.readUInt3
 if (process.argv[2]) writeFileSync(process.argv[2], b); let bad = 0; const L = 12000, one = 36 + 4 * L;
 for (let i = 0; i < a.length; i += one) {
   const name = a.subarray(i, i + 32).toString().replace(/\0.*/, ''); let all = 0, off = 0; if (b.length < i + one) { console.log('nothing more came out'); bad++; break; }
-  for (let k = 0; k < 2 * L; k++) { const x = a.readInt16LE(i + 36 + 2 * k), y = b.readInt16LE(i + 36 + 2 * k); all += x * x; off += (x - y) ** 2; }
+  // A tape begins at the first number that is not 0, and an MP3 begins with very small ones: one that is off by 1 there moves everything.
+  let by = 0; if (name.startsWith('mp3')) { let least = Infinity; for (let d = -1500; d <= 1500; d++) { let e = 0; for (let k = 3000; k < 5000 && e < least; k++) e += (a.readInt16LE(i + 36 + 2 * k) - b.readInt16LE(i + 36 + 2 * (k + d))) ** 2; if (e < least) { least = e; by = d; } } }
+  for (let k = Math.max(0, -by); k < L - Math.max(0, by); k++) for (const c of [36, 36 + 2 * L]) { const x = a.readInt16LE(i + c + 2 * k), y = b.readInt16LE(i + c + 2 * (k + by)); all += x * x; off += (x - y) ** 2; } if (process.env.MP3 && name.startsWith('mp3')) console.log(name, 'moved by', by);
   const db = off ? all ? 10 * Math.log10(all / off) : -99 : 199, need = known[name]?.[0] ?? 40; if (db < need) { bad++; console.log(`${name}: ${db.toFixed(1)} dB, not ${need}`); }
 }
 says.forEach((s, i) => { if (s !== said[i]) { bad++; console.log(`says ${s} | ${said[i]}`); } }); console.log(bad ? `NOT as expected: ${bad}` : `all ${a.length / one} sounds and ${says.length - 1} answers as expected`); process.exit(bad ? 1 : 0);

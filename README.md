@@ -18,7 +18,7 @@ A Playdate emulator for the browser. Drop in a game written in C or Rust: its AR
 
 - Games in Lua, also C games that start from Lua. They need the Playdate's own system.
 - Games from the Catalog that are locked to a Playdate.
-- MP3 music, video streams, the microphone, scoreboards and the network. Sprites, polygons, tile maps, videos, sound files, synthesizers, sequences and effects do work. How long synthesizers and effects take on a real Playdate is a guess so far. The page lists what a game asked for and did not get.
+- Video streams, the microphone, scoreboards and the network. Sprites, polygons, tile maps, videos, sound files, MP3 music, synthesizers, sequences and effects do work. How long synthesizers, effects and MP3s take on a real Playdate is a guess so far. MP3s with intensity stereo, a rare kind, are untested. The page lists what a game asked for and did not get.
 
 ## Building
 
@@ -29,7 +29,7 @@ It needs Rust with the target `wasm32-unknown-unknown`.
 python3 -m http.server -d site
 ```
 
-Checks, with node: `tests/draw/compare.mjs` draws bitmaps, text, shapes and sprites and compares them with what Panic's Simulator drew (`tests/draw/build.sh` builds it and needs the SDK, `record.sh` asks the Simulator again). `tests/draw/sound.mjs` compares sounds with what was packed. `tests/sound/compare.mjs` compares synthesizers, sequences and effects with the Simulator; what still differs, and why, is in its `known.json`. `any.mjs GAME.pdx` runs a game for a while and says what is missing. `same.mjs` compares every picture with `reference/cpu.c`, a separate, simple emulator in C. The speed tests need the Playdate SDK: `bench/build.sh`, then `bench/run.sh` or `bench/run.sh system` with a Playdate plugged in, and `bench/emulate.mjs` for the emulator's side. `bench/system/score.py` says how far apart the two are.
+Checks, with node: `tests/draw/compare.mjs` draws bitmaps, text, shapes and sprites and compares them with what Panic's Simulator drew (`tests/draw/build.sh` builds it and needs the SDK, `record.sh` asks the Simulator again). `tests/draw/sound.mjs` compares sounds with what was packed. `tests/sound/compare.mjs` compares synthesizers, sequences, effects and MP3s with the Simulator (`tests/sound/mp3/make.sh` made the MP3s, with ffmpeg); what still differs, and why, is in its `known.json`. `any.mjs GAME.pdx` runs a game for a while and says what is missing. `same.mjs` compares every picture with `reference/cpu.c`, a separate, simple emulator in C. The speed tests need the Playdate SDK: `bench/build.sh`, then `bench/run.sh`, `bench/run.sh system` or `bench/run.sh sound` with a Playdate plugged in, and `bench/emulate.mjs` for the emulator's side. `bench/system/score.py` says how far apart the two are.
 
 The sample game on the website, Coconut Island, is not part of this repository. The other, [Train to Ciampino](https://github.com/pomettini/ggj-2024) (`site/train`), is by Giorgio Pomettini, under the [MIT license](site/train/LICENSE).
 

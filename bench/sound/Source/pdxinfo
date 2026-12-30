@@ -1,0 +1,6 @@
+name=Sound Speed Test
+author=pdemu
+description=Measures how long the system takes to make sound on a Playdate
+bundleID=net.pdemu.soundspeed
+version=1.0
+buildNumber=1

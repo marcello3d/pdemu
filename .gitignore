@@ -25,3 +25,7 @@ tests/sound/SoundTest.pdx/
 tests/sound/Source/pdex.*
 tests/sound/Source/sounds/
 tests/sound/Source/bach.mid
+bench/sound/Source/pdex.*
+bench/sound/Source/sounds/
+bench/sound/emulated.txt
+tests/sound/Source/mp3/

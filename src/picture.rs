@@ -27,7 +27,7 @@ impl Cell<'_> {
 }
 fn words(l: i32, r: i32) -> u64 { ((r + 31 >> 5) - (l >> 5)) as u64 }
 /// Finding a file on the Playdate's disk and opening it: 10 ms, whatever is in it. What each byte adds is a guess.
-const OPENING: u64 = 1_600_000;
+pub const OPENING: u64 = 1_600_000;
 impl Run {
     pub fn set(&mut self) -> &mut Set { if self.sets.is_empty() { self.sets.push(Set::default()) } self.sets.last_mut().unwrap() }
     /// Before every picture: back to the screen, nothing cut off. The rest stays as it was.
