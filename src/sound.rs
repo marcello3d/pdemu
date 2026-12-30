@@ -52,11 +52,12 @@ impl Sounds {
             let n = guest(feed.0, [FED, 1024, feed.1, 0], &[]) as i32; let mut c = c.borrow_mut(); if n > 0 { let d = bytes(FED, n.min(1024) as u32).to_vec(); if let Some(m) = &mut c.mp3 { m.add(&d) } else { c.data.extend_from_slice(&d); if let Some(m) = Clip::mp3(c.data.clone()) { *c = Clip { feed, len: 1 << 30, ..m } } } } else { return false }
         }
     }
-    /// Adds the next samples of one player, `faster` than usual, and says how many cycles that takes. On a real one it was 70 to 90 a sample, once 270.
+    /// Adds the next samples of one player, `faster` than usual, and says how many cycles that takes, from bench/sound: 160 for each byte from a file, 900 for each number of an MP3, 43 for one packed as ADPCM in memory.
     pub fn mix(&mut self, who: u32, mix: &mut [f32], faster: Option<&[f32; 256]>) -> Option<(bool, u64)> {
         let mut cost = 0; let two;
         {
-            let p = self.players.get_mut(&who).filter(|p| p.on)?; let Some(clip) = p.clip.clone() else { p.on = false; return None }; two = p.loud.0 != p.loud.1 || clip.borrow().kind & 1 != 0; let mut c = clip.borrow_mut(); let len = c.len as f64; let end = if p.span.1 > p.span.0 { p.span.1.min(len) } else { len }; let start = p.span.0.min(end); cost += mix.len() as u64 / 2 * 80; let step = c.rate / 44100.; let base = if p.file { p.rate * step } else { (p.rate * step * 65536.).trunc() / 65536. };
+            let p = self.players.get_mut(&who).filter(|p| p.on)?; let Some(clip) = p.clip.clone() else { p.on = false; return None }; two = p.loud.0 != p.loud.1 || clip.borrow().kind & 1 != 0; let mut c = clip.borrow_mut(); let len = c.len as f64; let end = if p.span.1 > p.span.0 { p.span.1.min(len) } else { len }; let start = p.span.0.min(end); let step = c.rate / 44100.; let fast = step * p.rate.abs(); let sides = 1. + (c.kind & 1) as f64;
+            let each = 12. + 16. * (sides - 1.) + if (step * p.rate - 1.).abs() > 1e-4 { 13. * sides } else { 0. } + fast * match (&c.mp3, c.kind) { (Some(m), _) => 900. * sides + 160. * m.thick(), (_, k) if k > 7 => 0., (_, k) if p.file => 160. * sides * match k { 0 | 1 => 1., 2 | 3 => 2., _ => 0.5 }, (_, 4 | 5) => 43. * sides, _ => 0. }; cost += (each * mix.len() as f64 / 2.) as u64; let base = if p.file { p.rate * step } else { (p.rate * step * 65536.).trunc() / 65536. };
             for (n, o) in mix.chunks_exact_mut(2).enumerate() {
                 if p.rate >= 0. && p.at >= end || p.rate < 0. && p.at < start {
                     let last = p.turns == 1 || end - start < 1.;

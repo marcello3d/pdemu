@@ -1,0 +1,77 @@
+
+run /Games/SoundSpeed.pdx
+@ silent 0 137 74922 1
+@ channel_empty 0 48 74930 4
+@ channel_square 954 24 83270 4
+@ synth_idle 14 30 75147 8
+@ square_1 1186 205 77331 1
+@ square 758 10 81402 4
+@ square_8 698 23 87808 8
+@ triangle 535 66 79386 4
+@ sine 596 19 79928 4
+@ noise 386 29 78095 4
+@ saw 522 15 79268 4
+@ phase 1301 45 86784 4
+@ digital 1345 25 87244 4
+@ vosim 915 72 82892 4
+@ silent 0 189 75128 1
+@ square_low 456 78 78913 4
+@ square_high 748 5 81538 4
+@ saw_low 318 78 77724 4
+@ saw_high 506 39 79347 4
+@ square_env 777 2 81810 4
+@ square_sides 911 70 83077 4
+@ square_pitch 1104 21 84985 4
+@ square_loud 834 23 82343 4
+@ square_width 816 56 82174 4
+@ sine_pitch 921 17 83176 4
+@ synth_sample 565 56 79867 4
+@ wavetable 566 32 79877 4
+@ generator 300 57 77572 4
+@ caller 276 45 77377 4
+@ silent 0 150 74939 1
+@ voices 958 57 83327 4
+@ two_pole 1527 59 89252 4
+@ two_pole_moves 1869 15 93238 4
+@ one_pole 1154 31 85279 4
+@ crush 1285 88 86633 4
+@ ring 1293 83 86716 4
+@ delay 1695 106 91172 4
+@ delay_tap 2078 116 95864 4
+@ overdrive 1213 157 85885 4
+@ own_effect 1013 47 83864 4
+@ silent 0 128 74897 1
+@ sample_mono 298 20 77321 4
+@ sample_both 483 11 78899 4
+@ sample_half_rate 435 34 78489 4
+@ sample_8_bits 297 35 77312 4
+@ sample_faster 409 32 78260 4
+@ sample_slower 454 4 78653 4
+@ sample_backwards 448 42 78598 4
+@ sample_packed 742 34 81231 4
+@ sample_packed_both 1285 56 86588 4
+@ silent 0 0 1272797 1
+@ file_plain 2052 0 1426501 2
+# file_plain: 0 too late
+@ file_packed 1177 0 1356655 2
+# file_packed: 0 too late
+@ file_packed_both 2001 0 1422232 2
+# file_packed_both: 0 too late
+@ mp3_mono 10692 0 1769472 1
+# mp3_mono: 0 too late
+@ mp3_joint 19471 0 2603568 1
+# mp3_joint: 0 too late
+@ mp3_apart 20433 0 2745326 1
+# mp3_apart: 0 too late
+@ mp3_low 10203 0 1738416 1
+# mp3_low: 0 too late
+@ mp3_lower 3529 0 1402778 1
+# mp3_lower: 0 too late
+@ mp3_high 21553 0 2931264 1
+# mp3_high: 0 too late
+@ mp3_faster 15619 0 2157307 1
+# mp3_faster: 0 too late
+@ silent 0 0 1272828 1
+@ sequence 1619 0 1329354 1
+@ silent 0 0 1272769 1
+all done

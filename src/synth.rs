@@ -104,6 +104,8 @@ enum What { On { hz: f32, note: f32, vel: f32, len: f32 }, Off(u64) }
 pub struct Synth { wave: Wave, params: [f32; 4], mods: [u32; 4], pitch: u32, loud: u32, transpose: f32, vol: (f32, f32), env: u32, events: Vec<(u64, What)>, on: bool, free: bool, phase: f64, at: f64, hz: f32, vel: f32, serial: u64, asked: f32, noise: u16, done: (u32, u32), inst: u32, extra: f32, ratio: f32 }
 impl Synth {
     fn busy(&self) -> bool { self.on || self.events.iter().any(|e| matches!(e.1, What::On { .. })) }
+    /// Cycles for each sample, from bench/sound. Low notes need no table.
+    fn each(&self) -> u64 { (match &self.wave { Wave::Plain(k) => { let low = octave(self.hz).is_none(); match k { 0 | 99 => if low { 26 } else { 60 }, 1 => 34, 2 => 38, 3 => 22, 4 => if low { 16 } else { 34 }, 5 => 115, 6 => 117, _ => 71 } } Wave::Sample { .. } => 38, Wave::Table { .. } => 34, Wave::Own { .. } => 12 }) + if self.pitch != 0 { 38 } else { 0 } + if self.vol.0 != self.vol.1 { 10 } else { 0 } }
     fn count(&self) -> i32 { match &self.wave { Wave::Plain(0) => 1, Wave::Plain(5..=7) => 2, Wave::Table { high, .. } => if *high > 1 { 4 } else { 2 }, _ => 0 } }
 }
 /// The square wave of a synthesizer that nobody gave a wave: it has no parameters.
@@ -119,7 +121,7 @@ fn synth(p: u32, out: &mut Pair) -> Option<(bool, u64)> {
     let bend = run().studio.insts.get(&s.inst).map_or(0., |i| i.transpose + i.bend * i.range) + s.extra; let mut at = 0; let mut new = false; let mut cost = 0; let mut two = s.vol.0 != s.vol.1;
     loop {
         let next = s.events.first().map(|e| (e.0.saturating_sub(now) as usize).max(at)).filter(|n| *n < N); let to = next.unwrap_or(N);
-        if s.on && to > at { cost += 100 + 60 * (to - at) as u64; let mut kept = None; if let (true, false, true, Some(Signal { kind: Kind::Env(e), .. })) = (next.is_some(), new, matches!(s.events.first(), Some((_, What::Off(_)))), run().studio.signals.get_mut(&s.env)) { kept = Some(e.v) } two |= part(&mut s, p, at, to, bend, kept, out) } let Some(_) = next else { break }; at = to; let (_, what) = s.events.remove(0);
+        if s.on && to > at { cost += s.each() * (to - at) as u64; let mut kept = None; if let (true, false, true, Some(Signal { kind: Kind::Env(e), .. })) = (next.is_some(), new, matches!(s.events.first(), Some((_, What::Off(_)))), run().studio.signals.get_mut(&s.env)) { kept = Some(e.v) } two |= part(&mut s, p, at, to, bend, kept, out) } let Some(_) = next else { break }; at = to; let (_, what) = s.events.remove(0);
         let env = s.env; let with = [s.pitch, s.loud, s.mods[0], s.mods[1], s.mods[2], s.mods[3]];
         match what {
             What::On { hz, note, vel, len } => {
@@ -222,10 +224,10 @@ fn filter(kind: u32, hz: f32, res: f32, gain: f32) -> [f32; 5] {
     [b[0] / a[0], b[1] / a[0], b[2] / a[0], a[1] / a[0], a[2] / a[0]]
 }
 fn apply(p: u32, buf: &mut Pair, two: bool, on: bool) -> u64 {
-    let hear = |m: u32| if m != 0 { Some(listen(m, 0)) } else { None }; let Some(e) = run().studio.effects.get(&p) else { return 0 }; let (mix, with) = (e.mix, e.with);
+    let moves = matches!(run().studio.effects.get(&p), Some(Effect { doing: Doing::Two { m, .. }, .. }) if m[0] | m[1] != 0); let hear = |m: u32| if m != 0 { Some(listen(m, 0)) } else { None }; let Some(e) = run().studio.effects.get(&p) else { return 0 }; let (mix, with) = (e.mix, e.with);
     if let Doing::Own(f) = e.doing {
-        for i in 0..N { for (q, k) in [(LEFT, 0), (RIGHT, 1)] { poke(q + 4 * i as u32, (buf[2 * i + k] * 256.) as i32 as u32) } } if guest_more(f, [p, LEFT, if two { RIGHT } else { 0 }, N as u32], [on as u32, 0]) == 0 { return 100 }
-        let with = hear(with); for i in 0..N { let m = with.as_ref().map_or(mix, |w| mix * w[i]); for (q, k) in [(LEFT, 0), (if two { RIGHT } else { LEFT }, 1)] { let o = &mut buf[2 * i + k]; *o += (peek(q + 4 * i as u32) as i32 as f32 / 256. - *o) * m } } return 100
+        for i in 0..N { for (q, k) in [(LEFT, 0), (RIGHT, 1)] { poke(q + 4 * i as u32, (buf[2 * i + k] * 256.) as i32 as u32) } } if guest_more(f, [p, LEFT, if two { RIGHT } else { 0 }, N as u32], [on as u32, 0]) == 0 { return 256 }
+        let with = hear(with); for i in 0..N { let m = with.as_ref().map_or(mix, |w| mix * w[i]); for (q, k) in [(LEFT, 0), (if two { RIGHT } else { LEFT }, 1)] { let o = &mut buf[2 * i + k]; *o += (peek(q + 4 * i as u32) as i32 as f32 / 256. - *o) * m } } return 256
     }
     let ms = match &e.doing { Doing::Two { m, .. } | Doing::Drive { m, .. } => [m[0], m[1], 0, 0], Doing::Crush { m, .. } => *m, Doing::One { m, .. } | Doing::Ring { m, .. } => [*m, 0, 0, 0], _ => [0; 4] }; let heard = ms.map(hear); let with = hear(with);
     let more = |k: usize, i: usize| heard[k].as_ref().map_or(0., |m| m[i]); let times = |k: usize, i: usize| heard[k].as_ref().map_or(1., |m| m[i]); let mut wet = *buf; let Some(e) = run().studio.effects.get_mut(&p) else { return 0 };
@@ -240,7 +242,7 @@ fn apply(p: u32, buf: &mut Pair, two: bool, on: bool) -> u64 {
         Doing::Drive { gain, limit, offset, was, .. } => { let from = *was; *was = (*limit, *offset); for i in 0..N { let t = i as f32 / N as f32; let (l, o) = (from.0 + (*limit - from.0) * t + more(0, i), from.1 + (*offset - from.1) * t + more(1, i)); for c in 0..2 { wet[2 * i + c] = (wet[2 * i + c] * *gain).min((l + o) * 32768.).max((o - l) * 32768.) } } }
         Doing::Own(_) => {}
     }
-    for i in 0..N { let m = with.as_ref().map_or(mix, |w| mix * w[i]); for c in 0..2 { let o = &mut buf[2 * i + c]; *o += (wet[2 * i + c] - *o) * m } } 100 + 30 * N as u64
+    for i in 0..N { let m = with.as_ref().map_or(mix, |w| mix * w[i]); for c in 0..2 { let o = &mut buf[2 * i + c]; *o += (wet[2 * i + c] - *o) * m } } N as u64 * match &e.doing { Doing::Two { .. } => if moves { 92 } else { 58 }, Doing::One { .. } => 23, Doing::Crush { .. } => 36, Doing::Ring { .. } => 33, Doing::Delay { .. } => 73, _ => 22 }
 }
 
 // ---- Channels, and everything together
@@ -259,9 +261,9 @@ pub fn rate(p: u32) -> Option<Block> { run().studio.rates.get(&p).map(|m| listen
 /// Adds what one source plays. None: nothing. Else: whether left and right differ, and the cycles.
 fn source(p: u32, out: &mut Pair) -> Option<(bool, u64)> {
     let r = run(); if r.sounds.has(p) { let m = rate(p); if !crate::sound::Sounds::feed(p) { return None } return run().sounds.mix(p, out, m.as_ref()) } let u = &r.studio; if u.synths.contains_key(&p) { return synth(p, out) }
-    if let Some(i) = u.insts.get(&p) { let (vol, voices) = (i.vol, i.voices.clone()); let mut b = [0.; 2 * N]; let mut any = None; for v in voices { if let Some((_, c)) = synth(v.0, &mut b) { any = Some((true, any.map_or(0, |a: (bool, u64)| a.1) + c)) } } if any.is_some() { for i in 0..N { out[2 * i] += b[2 * i] * vol.0; out[2 * i + 1] += b[2 * i + 1] * vol.1 } } return any }
-    if let Some(&(f, user, two)) = u.callers.get(&p) { let (l, q) = (HEAP + 0x20_0000, HEAP + 0x20_0400); bytes(l, 0x800).fill(0); if guest(f, [user, l, q, N as u32], &[]) == 0 { return None } for i in 0..N { let v = |a: u32| unsafe { *((a + 2 * i as u32) as *const i16) } as f32; out[2 * i] += v(l); out[2 * i + 1] += v(if two { q } else { l }) } return Some((two, 0)) }
-    if let Some(t) = u.taps.get(&p) { let (line, delay, with, flip) = (t.line, t.delay, t.with, t.flip as usize); let m = if with != 0 { Some(listen(with, 0)) } else { None }; if let Some(Effect { doing: Doing::Delay { buf, at, .. }, .. }) = run().studio.effects.get(&line) { let n = buf.len(); if n == 0 { return None } for i in 0..N { let d = (delay * (1. + m.as_ref().map_or(0., |m| m[i]))).clamp(1., n as f32); let x = (at + i + 2 * n) as f32 - d; let (k, f) = (x as usize, x.fract()); let (a, b) = (buf[k % n], buf[(k + 1) % n]); for c in 0..2 { out[2 * i + c] += a[c ^ flip] + (b[c ^ flip] - a[c ^ flip]) * f } } return Some((true, 10 * N as u64)) } return None }
+    if let Some(i) = u.insts.get(&p) { let (vol, voices) = (i.vol, i.voices.clone()); let mut b = [0.; 2 * N]; let mut any = None; for v in voices { if let Some((_, c)) = synth(v.0, &mut b) { any = Some((true, any.map_or(0, |a: (bool, u64)| a.1) + c)) } } if let Some(a) = &mut any { a.1 += 54 * N as u64; for i in 0..N { out[2 * i] += b[2 * i] * vol.0; out[2 * i + 1] += b[2 * i + 1] * vol.1 } } return any }
+    if let Some(&(f, user, two)) = u.callers.get(&p) { let (l, q) = (HEAP + 0x20_0000, HEAP + 0x20_0400); bytes(l, 0x800).fill(0); if guest(f, [user, l, q, N as u32], &[]) == 0 { return None } for i in 0..N { let v = |a: u32| unsafe { *((a + 2 * i as u32) as *const i16) } as f32; out[2 * i] += v(l); out[2 * i + 1] += v(if two { q } else { l }) } return Some((two, 10 * N as u64)) }
+    if let Some(t) = u.taps.get(&p) { let (line, delay, with, flip) = (t.line, t.delay, t.with, t.flip as usize); let m = if with != 0 { Some(listen(with, 0)) } else { None }; if let Some(Effect { doing: Doing::Delay { buf, at, .. }, .. }) = run().studio.effects.get(&line) { let n = buf.len(); if n == 0 { return None } for i in 0..N { let d = (delay * (1. + m.as_ref().map_or(0., |m| m[i]))).clamp(1., n as f32); let x = (at + i + 2 * n) as f32 - d; let (k, f) = (x as usize, x.fract()); let (a, b) = (buf[k % n], buf[(k + 1) % n]); for c in 0..2 { out[2 * i + c] += a[c ^ flip] + (b[c ^ flip] - a[c ^ flip]) * f } } return Some((true, 32 * N as u64)) } return None }
     if let Some(&c) = u.outs.get(&p) { let k = channel(c); if let Some((b, two)) = run().studio.channels.get(&c).and_then(|c| c.out.as_ref()) { for (o, v) in out.iter_mut().zip(b.iter()) { *o += v } return Some((*two, k)) } } None
 }
 /// Makes this block of a channel, up to its own loudness, once.
@@ -277,7 +279,7 @@ pub fn block(now: u64) -> ([i32; 2 * N], u64) {
     let u = &mut run().studio; u.now = now; u.block += 1; u.main(); let playing: Vec<u32> = u.seqs.iter().filter(|s| s.1.on).map(|s| *s.0).collect(); for s in playing { advance(s) }
     let global: Vec<u32> = run().studio.signals.iter().filter(|s| matches!(&s.1.kind, Kind::Lfo(l) if l.global)).map(|s| *s.0).collect(); for s in global { listen(s, 0); }
     let mut mix = [0f32; 2 * N]; let mut cost = 0; let all: Vec<u32> = run().studio.channels.iter().filter(|c| c.1.added).map(|c| *c.0).collect();
-    for p in all { cost += channel(p); let Some(c) = run().studio.channels.get(&p) else { continue }; if c.out.is_none() { continue } let (vol, pan, m) = (c.vol, c.pan, c.m); let ms = m.map(|m| if m != 0 { Some(listen(m, 0)) } else { None }); let Some((b, _)) = run().studio.channels.get(&p).and_then(|c| c.out.as_ref()) else { continue };
+    let mut any = false; for p in all { cost += channel(p); let Some(c) = run().studio.channels.get(&p) else { continue }; if c.out.is_none() { continue } cost += N as u64 * if any { 25 } else { 75 }; any = true; let (vol, pan, m) = (c.vol, c.pan, c.m); let ms = m.map(|m| if m != 0 { Some(listen(m, 0)) } else { None }); let Some((b, _)) = run().studio.channels.get(&p).and_then(|c| c.out.as_ref()) else { continue };
         for i in 0..N { let v = vol * ms[0].as_ref().map_or(1., |m| m[i]); let q = (pan + ms[1].as_ref().map_or(0., |m| m[i])).clamp(-1., 1.); mix[2 * i] += b[2 * i] * v * (1. - q).min(1.); mix[2 * i + 1] += b[2 * i + 1] * v * (1. + q).min(1.) } }
     (mix.map(|v| v as i32), cost)
 }

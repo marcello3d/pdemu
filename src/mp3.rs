@@ -72,6 +72,8 @@ impl Mp3 {
     pub fn rate(&self) -> u32 { self.set.rate }
     pub fn two(&self) -> bool { self.set.two }
     pub fn per(&self) -> usize { if self.set.first { 1152 } else { 576 } }
+    /// How many bytes go with each sample.
+    pub fn thick(&self) -> f64 { self.set.much as f64 * 125. / self.set.rate as f64 }
     pub fn count(&self) -> usize { self.frames.len() }
     pub fn add(&mut self, d: &[u8]) { self.data.extend_from_slice(d); self.look() }
     /// Finds the frames that are there as a whole.
