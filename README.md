@@ -2,7 +2,7 @@
 
 A Playdate emulator for the browser. Drop in a game written in C or Rust: its ARM code is translated to WebAssembly once, at the start, and then runs about as fast as on a real Playdate. While it runs, you see where the time goes.
 
-**Try it: https://marcello.cellosoft.com/scratch/pdemu/**
+**Try it: https://marcello.cellosoft.com/projects/2026/pdemu/**
 
 ## How it works
 
